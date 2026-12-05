@@ -11,7 +11,10 @@ function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (x) {}
   (body.events || []).forEach(function (ev) {
-    try { handle_(ev); } catch (err) { console.log('處理失敗：' + (err && err.stack || err)); }
+    try { handle_(ev); } catch (err) {
+      console.log('處理失敗：' + (err && err.stack || err));
+      if (ev.replyToken) reply_(ev.replyToken, [{ type: 'text', text: '⚠️ ' + (err && err.message || err) + '（' + SERVER_VER + '）' }]);
+    }
   });
   return ContentService.createTextOutput('ok');
 }
