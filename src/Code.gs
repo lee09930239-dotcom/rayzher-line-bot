@@ -2,16 +2,20 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.1.1';
+var SERVER_VER = 'v0.2.0';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var MAX_HITS = 10;
 
 /* ---------- LINE 進來 ---------- */
 function doPost(e) {
   var body = {};
-  try { body = JSON.parse(e.postData.contents || '{}'); } catch (x) {}
+  try {
+    body = JSON.parse(e.postData.contents || '{}');
+  } catch (x) {}
   (body.events || []).forEach(function (ev) {
-    try { handle_(ev); } catch (err) {
+    try {
+      handle_(ev);
+    } catch (err) {
       console.log('處理失敗：' + (err && err.stack || err));
       if (ev.replyToken) reply_(ev.replyToken, [{ type: 'text', text: '⚠️ ' + (err && err.message || err) + '（' + SERVER_VER + '）' }]);
     }
@@ -21,22 +25,105 @@ function doPost(e) {
 
 function handle_(ev) {
   if (ev.type === 'postback') {
-    var m = /^full=(\d+)$/.exec(ev.postback.data || '');
+    var data = ev.postback.data || '';
+    var m = /^full=(\d+)$/.exec(data);
     if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]))]);
+    var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
+    if (cm) return reply_(ev.replyToken, [catListMsg_(cm[1], Number(cm[2] || 1))]);
     return;
   }
   if (ev.type !== 'message' || ev.message.type !== 'text') return;
   var q = String(ev.message.text || '').trim();
   if (!q) return;
-  if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [{ type: 'text', text: '部門選單製作中，先直接打關鍵字搜尋，例如「ISO」「保險」「AFM」。' }]);
+  if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
-  if (q === '合併QA執行') { reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]); return push_(ev.source.userId, mergeRun_()); }
+  if (q === '合併QA執行') {
+    reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
+    return push_(ev.source.userId, mergeRun_());
+  }
   if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
   reply_(ev.replyToken, [searchMsg_(q)]);
 }
 
+/* ---------- 部門選單 ---------- */
+function catMenuMsg_() {
+  var rows = rows_();
+  var counts = {};
+  rows.forEach(function (r) {
+    var c = String(r[3] || '').trim() || '未分類';
+    counts[c] = (counts[c] || 0) + 1;
+  });
+  var cats = Object.keys(counts).sort(function (a, b) {
+    return counts[b] - counts[a];
+  }).slice(0, 13);
+  if (!cats.length) return { type: 'text', text: '目前索引尚無任何分類資料。' };
+
+  var items = cats.map(function (c) {
+    var suffix = '（' + counts[c] + '）';
+    var maxNameLen = Math.max(1, 20 - suffix.length);
+    var label = (c.length > maxNameLen ? c.slice(0, maxNameLen) : c) + suffix;
+    return {
+      type: 'action',
+      action: {
+        type: 'postback',
+        label: label.slice(0, 20),
+        data: 'cat=' + c,
+        displayText: c
+      }
+    };
+  });
+
+  return {
+    type: 'text',
+    text: '請選部門／分類：',
+    quickReply: { items: items }
+  };
+}
+
+function catListMsg_(cat, page) {
+  var rows = rows_();
+  var p = page > 0 ? page : 1;
+  var matched = [];
+  rows.forEach(function (r, i) {
+    var c = String(r[3] || '').trim() || '未分類';
+    if (c === cat) matched.push({ r: r, i: i });
+  });
+  if (!matched.length) return { type: 'text', text: '找不到分類「' + cat + '」的題目，請重新輸入「選單」。' };
+
+  var start = (p - 1) * 10;
+  var slice = matched.slice(start, start + 10);
+  if (!slice.length) return { type: 'text', text: '「' + cat + '」沒有更多題目了。' };
+
+  var bubbles = slice.map(function (item) {
+    return bubble_(item.r, item.i);
+  });
+
+  var msg = {
+    type: 'flex',
+    altText: '【' + cat + '】第 ' + p + ' 頁（共 ' + matched.length + ' 題）',
+    contents: { type: 'carousel', contents: bubbles }
+  };
+
+  if (start + 10 < matched.length) {
+    msg.quickReply = {
+      items: [{
+        type: 'action',
+        action: {
+          type: 'postback',
+          label: '下一頁',
+          data: 'cat=' + cat + '&p=' + (p + 1),
+          displayText: cat + ' 下一頁'
+        }
+      }]
+    };
+  }
+  return msg;
+}
+
 /* ---------- 搜尋 ---------- */
-function norm_(s) { return String(s || '').normalize('NFKC').toLowerCase(); }
+function norm_(s) {
+  return String(s || '').normalize('NFKC').toLowerCase();
+}
 
 // rows: [[id, 題目, 答案, 分類, url, last_edited], ...]
 function search_(rows, q) {
@@ -61,19 +148,32 @@ function searchMsg_(q) {
   return { type: 'flex', altText: '「' + q + '」找到 ' + idx.length + ' 筆', contents: { type: 'carousel', contents: bubbles } };
 }
 
-function cut_(s, n) { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : (s || '（尚無答案）'); }
+function cut_(s, n) {
+  s = String(s || '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n) + '…' : (s || '（尚無答案）');
+}
 
 function bubble_(r, i) {
   return {
-    type: 'bubble', size: 'kilo',
-    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-      { type: 'text', text: r[3] || '未分類', size: 'xs', color: '#888888' },
-      { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'md', wrap: true },
-      { type: 'text', text: cut_(r[2], 80), size: 'sm', wrap: true, color: '#333333' }
-    ] },
-    footer: { type: 'box', layout: 'vertical', contents: [
-      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: '看全文', data: 'full=' + i, displayText: '看全文：' + cut_(r[1], 20) } }
-    ] }
+    type: 'bubble',
+    size: 'kilo',
+    body: {
+      type: 'box',
+      layout: 'vertical',
+      spacing: 'sm',
+      contents: [
+        { type: 'text', text: r[3] || '未分類', size: 'xs', color: '#888888' },
+        { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'md', wrap: true },
+        { type: 'text', text: cut_(r[2], 80), size: 'sm', wrap: true, color: '#333333' }
+      ]
+    },
+    footer: {
+      type: 'box',
+      layout: 'vertical',
+      contents: [
+        { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: '看全文', data: 'full=' + i, displayText: '看全文：' + cut_(r[1], 20) } }
+      ]
+    }
   };
 }
 
@@ -85,7 +185,10 @@ function fullText_(i) {
 }
 
 /* ---------- 索引（Google Sheet） ---------- */
-function prop_(k, d) { var v = PropertiesService.getScriptProperties().getProperty(k); return v ? String(v).trim() : (d || ''); }
+function prop_(k, d) {
+  var v = PropertiesService.getScriptProperties().getProperty(k);
+  return v ? String(v).trim() : (d || '');
+}
 
 function sheet_() {
   var id = prop_('INDEX_SHEET');
@@ -105,7 +208,9 @@ function setup() {
     ss.getSheets()[0].getRange(1, 1, 1, 6).setValues([['id', '題目', '答案', '分類', 'url', 'last_edited']]);
     props.setProperty('INDEX_SHEET', ss.getId());
   }
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncIndex') ScriptApp.deleteTrigger(t); });
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncIndex') ScriptApp.deleteTrigger(t);
+  });
   ScriptApp.newTrigger('syncIndex').timeBased().everyHours(1).create();
   var n = syncIndex();
   console.log('OK：索引表 https://docs.google.com/spreadsheets/d/' + prop_('INDEX_SHEET') + ' ，' + n + ' 筆；每小時自動同步已設定。');
@@ -113,7 +218,9 @@ function setup() {
 
 function notion_(path, body, method, ver) {
   var r = UrlFetchApp.fetch('https://api.notion.com/v1/' + path, {
-    method: method || 'post', contentType: 'application/json', muteHttpExceptions: true,
+    method: method || 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + prop_('NOTION_KEY'), 'Notion-Version': ver || '2022-06-28' },
     payload: method === 'get' ? undefined : JSON.stringify(body || {})
   });
@@ -149,9 +256,14 @@ function syncIndex() {
 /* ---------- LINE 回覆 ---------- */
 function reply_(token, messages) {
   var tok = prop_('LINE_TOKEN');
-  if (!tok) { console.log('LINE_TOKEN 沒有設定'); return; }
+  if (!tok) {
+    console.log('LINE_TOKEN 沒有設定');
+    return;
+  }
   var r = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + tok },
     payload: JSON.stringify({ replyToken: token, messages: messages })
   });
@@ -169,10 +281,17 @@ function qaRows_() {
     var r = notion_('data_sources/' + QA_DS + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 }, null, '2025-09-03');
     (r.results || []).forEach(function (pg) {
       var pr = pg.properties || {};
-      out.push({ id: pg.id, url: pg.url, q: txt_(pr['質問']), cat: txt_(pr['分類']), st: pr['状態'] && pr['状態'].status ? pr['状態'].status.name : '',
-        kw: (pr['キーワード'] && pr['キーワード'].multi_select || []).map(function (x) { return x.name; }) });
+      out.push({
+        id: pg.id,
+        url: pg.url,
+        q: txt_(pr['質問']),
+        cat: txt_(pr['分類']),
+        st: pr['状態'] && pr['状態'].status ? pr['状態'].status.name : '',
+        kw: (pr['キーワード'] && pr['キーワード'].multi_select || []).map(function (x) { return x.name; })
+      });
     });
-    if (!r.has_more) break; cur = r.next_cursor;
+    if (!r.has_more) break;
+    cur = r.next_cursor;
   }
   return out;
 }
@@ -181,8 +300,11 @@ function existingTitles_() {
   var db = prop_('NOTION_DB', DEFAULT_DB), set = {}, cur = null;
   for (var k = 0; k < 30; k++) {
     var r = notion_('databases/' + db + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 });
-    (r.results || []).forEach(function (pg) { set[txt_((pg.properties || {})['題目']).trim()] = 1; });
-    if (!r.has_more) break; cur = r.next_cursor;
+    (r.results || []).forEach(function (pg) {
+      set[txt_((pg.properties || {})['題目']).trim()] = 1;
+    });
+    if (!r.has_more) break;
+    cur = r.next_cursor;
   }
   return set;
 }
@@ -191,7 +313,10 @@ function mergePlan_() {
   var rows = qaRows_(), have = existingTitles_();
   var todo = rows.filter(function (r) { return r.q && !have[r.q.trim()]; });
   var lines = todo.map(function (r) { return '・[' + (QA_CAT[r.cat] || '營業') + '] ' + r.q; });
-  return { todo: todo, text: ('営業QA 共 ' + rows.length + ' 題，要搬 ' + todo.length + ' 題（已存在 ' + (rows.length - todo.length) + ' 題跳過）\n' + lines.join('\n') + '\n\n沒問題就打「合併QA執行」').slice(0, 4900) };
+  return {
+    todo: todo,
+    text: ('営業QA 共 ' + rows.length + ' 題，要搬 ' + todo.length + ' 題（已存在 ' + (rows.length - todo.length) + ' 題跳過）\n' + lines.join('\n') + '\n\n沒問題就打「合併QA執行」').slice(0, 4900)
+  };
 }
 
 function bodyText_(id, depth) {
@@ -204,7 +329,8 @@ function bodyText_(id, depth) {
       if (t) out.push((b.type.indexOf('list') >= 0 ? '・' : '') + t);
       if (b.has_children && depth < 2 && b.type !== 'child_page' && b.type !== 'child_database') out.push(bodyText_(b.id, depth + 1));
     });
-    if (!r.has_more) break; cur = r.next_cursor;
+    if (!r.has_more) break;
+    cur = r.next_cursor;
   }
   return out.filter(String).join('\n');
 }
@@ -214,17 +340,27 @@ function mergeRun_() {
   plan.todo.forEach(function (r) {
     try {
       var ans = bodyText_(r.id, 0);
-      var rt = function (s) { var a = []; s = String(s || ''); for (var i = 0; i < s.length && a.length < 50; i += 1900) a.push({ type: 'text', text: { content: s.slice(i, i + 1900) } }); return a; };
-      notion_('pages', { parent: { database_id: db }, properties: {
-        '題目': { title: rt(r.q).slice(0, 1) },
-        '標準答案': { rich_text: rt(ans) },
-        '分類': { select: { name: QA_CAT[r.cat] || '營業' } },
-        '狀態': { select: { name: r.st === '確認済み' ? '已提交' : '待確認' } },
-        '來源檔案': { rich_text: rt('営業QA') },
-        '備註': { rich_text: rt('[営業QA] ' + (r.kw.length ? 'キーワード：' + r.kw.join('、') + ' ' : '') + r.url) }
-      } });
+      var rt = function (s) {
+        var a = [];
+        s = String(s || '');
+        for (var i = 0; i < s.length && a.length < 50; i += 1900) a.push({ type: 'text', text: { content: s.slice(i, i + 1900) } });
+        return a;
+      };
+      notion_('pages', {
+        parent: { database_id: db },
+        properties: {
+          '題目': { title: rt(r.q).slice(0, 1) },
+          '標準答案': { rich_text: rt(ans) },
+          '分類': { select: { name: QA_CAT[r.cat] || '營業' } },
+          '狀態': { select: { name: r.st === '確認済み' ? '已提交' : '待確認' } },
+          '來源檔案': { rich_text: rt('営業QA') },
+          '備註': { rich_text: rt('[営業QA] ' + (r.kw.length ? 'キーワード：' + r.kw.join('、') + ' ' : '') + r.url) }
+        }
+      });
       ok++;
-    } catch (e) { errs.push(r.q.slice(0, 20) + '：' + e.message); }
+    } catch (e) {
+      errs.push(r.q.slice(0, 20) + '：' + e.message);
+    }
   });
   var n = syncIndex();
   return '営業QA 搬移完成：新增 ' + ok + ' 題' + (errs.length ? '，失敗 ' + errs.length + ' 題\n' + errs.join('\n') : '') + '\n索引已更新，共 ' + n + ' 筆，現在可以搜 AFM 了。';
@@ -233,7 +369,9 @@ function mergeRun_() {
 function push_(to, text) {
   if (!to) return;
   UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') },
     payload: JSON.stringify({ to: to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] })
   });
