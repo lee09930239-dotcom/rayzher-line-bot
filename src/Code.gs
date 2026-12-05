@@ -1,8 +1,9 @@
 // RayZher LINE Bot 主程式（由 gas/Loader.gs 從 GitHub 載入）
+// ⚠️ 不要直接改 src/Code.gs：改 src/parts/ 裡的小檔，GitHub 會自動合成 Code.gs（build.js）。
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.2.1';
+var SERVER_VER = 'v0.2.2';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var MAX_HITS = 10;
 
@@ -41,6 +42,9 @@ function handle_(ev) {
     reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
     return push_(ev.source.userId, mergeRun_());
   }
+  // 下方圖文選單的按鈕送出「分類名」（例：安全衛生）→ 直接列出該分類的題目
+  var cat = q.replace(/^[^\u4e00-\u9fffA-Za-z]+/, '').trim();
+  if (catNames_()[cat]) return reply_(ev.replyToken, [catListMsg_(cat, 1)]);
   if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
   reply_(ev.replyToken, [searchMsg_(q)]);
 }
@@ -55,6 +59,13 @@ function catIcon_(cat) {
   if (s.indexOf('財') >= 0 || s.indexOf('會') >= 0 || s.indexOf('帳') >= 0) return '📊';
   if (s.indexOf('IT') >= 0 || s.indexOf('資') >= 0 || s.indexOf('網') >= 0 || s.indexOf('系') >= 0) return '💻';
   return '📁';
+}
+
+// 目前索引裡有哪些分類 {名稱: 題數}
+function catNames_() {
+  var m = {};
+  rows_().forEach(function (r) { var c = String(r[3] || '').trim() || '未分類'; m[c] = (m[c] || 0) + 1; });
+  return m;
 }
 
 function catMenuMsg_() {
@@ -352,6 +363,23 @@ function syncIndex() {
 }
 
 /* ---------- LINE 回覆 ---------- */
+// 每則回覆下方都帶一排分類按鈕（Quick Reply，跟 LINE 小秘書一樣；手機和電腦版都看得到）
+// 已經有按鈕（例如「下一頁」）的就排在最前面，總數最多 13 顆。
+function addButtons_(messages) {
+  var last = messages[messages.length - 1];
+  if (!last) return messages;
+  var items = (last.quickReply && last.quickReply.items) || [];
+  try {
+    var m = catNames_();
+    Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).slice(0, 13 - items.length).forEach(function (c) {
+      var label = catIcon_(c) + ' ' + c;
+      items.push({ type: 'action', action: { type: 'message', label: label.slice(0, 20), text: c } });
+    });
+  } catch (e) {}
+  if (items.length) last.quickReply = { items: items.slice(0, 13) };
+  return messages;
+}
+
 function reply_(token, messages) {
   var tok = prop_('LINE_TOKEN');
   if (!tok) {
@@ -363,7 +391,7 @@ function reply_(token, messages) {
     contentType: 'application/json',
     muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + tok },
-    payload: JSON.stringify({ replyToken: token, messages: messages })
+    payload: JSON.stringify({ replyToken: token, messages: addButtons_(messages) })
   });
   if (r.getResponseCode() !== 200) console.log('LINE 回覆失敗 ' + r.getResponseCode() + '：' + r.getContentText().slice(0, 300));
 }
