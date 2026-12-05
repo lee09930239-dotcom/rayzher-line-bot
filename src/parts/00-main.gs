@@ -1,0 +1,50 @@
+// RayZher LINE Bot 主程式（由 gas/Loader.gs 從 GitHub 載入）
+// ⚠️ 不要直接改 src/Code.gs：改 src/parts/ 裡的小檔，GitHub 會自動合成 Code.gs（build.js）。
+// 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
+// 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
+// 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
+var SERVER_VER = 'v0.2.2';
+var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
+var MAX_HITS = 10;
+
+/* ---------- LINE 進來 ---------- */
+function doPost(e) {
+  var body = {};
+  try {
+    body = JSON.parse(e.postData.contents || '{}');
+  } catch (x) {}
+  (body.events || []).forEach(function (ev) {
+    try {
+      handle_(ev);
+    } catch (err) {
+      console.log('處理失敗：' + (err && err.stack || err));
+      if (ev.replyToken) reply_(ev.replyToken, [{ type: 'text', text: '⚠️ ' + (err && err.message || err) + '（' + SERVER_VER + '）' }]);
+    }
+  });
+  return ContentService.createTextOutput('ok');
+}
+
+function handle_(ev) {
+  if (ev.type === 'postback') {
+    var data = ev.postback.data || '';
+    var m = /^full=(\d+)$/.exec(data);
+    if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]))]);
+    var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
+    if (cm) return reply_(ev.replyToken, [catListMsg_(cm[1], Number(cm[2] || 1))]);
+    return;
+  }
+  if (ev.type !== 'message' || ev.message.type !== 'text') return;
+  var q = String(ev.message.text || '').trim();
+  if (!q) return;
+  if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
+  if (q === '合併QA執行') {
+    reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
+    return push_(ev.source.userId, mergeRun_());
+  }
+  // 下方圖文選單的按鈕送出「分類名」（例：安全衛生）→ 直接列出該分類的題目
+  var cat = q.replace(/^[^\u4e00-\u9fffA-Za-z]+/, '').trim();
+  if (catNames_()[cat]) return reply_(ev.replyToken, [catListMsg_(cat, 1)]);
+  if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
+  reply_(ev.replyToken, [searchMsg_(q)]);
+}
