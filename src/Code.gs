@@ -2,7 +2,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.2.0';
+var SERVER_VER = 'v0.2.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var MAX_HITS = 10;
 
@@ -46,6 +46,17 @@ function handle_(ev) {
 }
 
 /* ---------- 部門選單 ---------- */
+function catIcon_(cat) {
+  var s = String(cat || '');
+  if (s.indexOf('公司') >= 0 || s.indexOf('總務') >= 0 || s.indexOf('人事') >= 0 || s.indexOf('管理') >= 0) return '🏢';
+  if (s.indexOf('設備') >= 0 || s.indexOf('機') >= 0 || s.indexOf('工') >= 0 || s.indexOf('技') >= 0 || s.indexOf('研') >= 0) return '⚙️';
+  if (s.indexOf('營業') >= 0 || s.indexOf('業務') >= 0 || s.indexOf('客') >= 0 || s.indexOf('銷') >= 0) return '💼';
+  if (s.indexOf('ISO') >= 0 || s.indexOf('安') >= 0 || s.indexOf('環') >= 0 || s.indexOf('品') >= 0 || s.indexOf('法') >= 0) return '🛡️';
+  if (s.indexOf('財') >= 0 || s.indexOf('會') >= 0 || s.indexOf('帳') >= 0) return '📊';
+  if (s.indexOf('IT') >= 0 || s.indexOf('資') >= 0 || s.indexOf('網') >= 0 || s.indexOf('系') >= 0) return '💻';
+  return '📁';
+}
+
 function catMenuMsg_() {
   var rows = rows_();
   var counts = {};
@@ -58,25 +69,112 @@ function catMenuMsg_() {
   }).slice(0, 13);
   if (!cats.length) return { type: 'text', text: '目前索引尚無任何分類資料。' };
 
-  var items = cats.map(function (c) {
-    var suffix = '（' + counts[c] + '）';
-    var maxNameLen = Math.max(1, 20 - suffix.length);
-    var label = (c.length > maxNameLen ? c.slice(0, maxNameLen) : c) + suffix;
+  var rowBoxes = cats.map(function (c) {
+    var n = counts[c];
+    var icon = catIcon_(c);
+    var labelName = c.length > 14 ? c.slice(0, 14) + '…' : c;
     return {
-      type: 'action',
+      type: 'box',
+      layout: 'horizontal',
+      alignItems: 'center',
+      paddingAll: '10px',
+      cornerRadius: '8px',
+      backgroundColor: '#FFFFFF',
+      borderColor: '#D6DCE2',
+      borderWidth: 'light',
       action: {
         type: 'postback',
-        label: label.slice(0, 20),
+        label: labelName,
         data: 'cat=' + c,
         displayText: c
-      }
+      },
+      contents: [
+        {
+          type: 'box',
+          layout: 'vertical',
+          width: '24px',
+          height: '24px',
+          cornerRadius: '6px',
+          backgroundColor: '#F0F4F8',
+          justifyContent: 'center',
+          alignItems: 'center',
+          contents: [
+            { type: 'text', text: icon, size: 'sm', align: 'center', gravity: 'center' }
+          ]
+        },
+        {
+          type: 'text',
+          text: labelName,
+          size: 'sm',
+          weight: 'bold',
+          color: '#1F2937',
+          flex: 1,
+          margin: 'md',
+          gravity: 'center',
+          wrap: true
+        },
+        {
+          type: 'text',
+          text: String(n),
+          size: 'xs',
+          color: '#4B5563',
+          align: 'end',
+          gravity: 'center',
+          flex: 0
+        }
+      ]
     };
   });
 
   return {
-    type: 'text',
-    text: '請選部門／分類：',
-    quickReply: { items: items }
+    type: 'flex',
+    altText: '請選部門／分類：',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      styles: {
+        body: {
+          backgroundColor: '#FFFFFF'
+        }
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '14px',
+        spacing: 'sm',
+        backgroundColor: '#FFFFFF',
+        cornerRadius: '12px',
+        borderColor: '#CBD5E1',
+        borderWidth: 'normal',
+        contents: [
+          {
+            type: 'text',
+            text: '請選部門／分類：',
+            weight: 'bold',
+            size: 'md',
+            color: '#111827'
+          },
+          {
+            type: 'text',
+            text: '點選下方分類查看該部門題目',
+            size: 'xs',
+            color: '#6B7280'
+          },
+          {
+            type: 'separator',
+            margin: 'sm',
+            color: '#E5E7EB'
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'xs',
+            margin: 'sm',
+            contents: rowBoxes
+          }
+        ]
+      }
+    }
   };
 }
 
