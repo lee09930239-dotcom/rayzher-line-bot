@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.4';
+var SERVER_VER = 'v0.4.5';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -188,6 +188,90 @@ var I18N = {
   ans_header: {
     zh: 'A. 答案',
     ja: 'A. 回答'
+  },
+  invite_current: {
+    zh: '🔑 目前邀請碼：',
+    ja: '🔑 現在の招待コード：'
+  },
+  invite_forward: {
+    zh: '\n\n可直接轉傳下面這段給同事 👇\n────────\n',
+    ja: '\n\n以下の内容を同僚に転送してください 👇\n────────\n'
+  },
+  invite_bot_title: {
+    zh: '公司知識庫 Q&A 小幫手（RayZher LINE Bot）\n',
+    ja: '社内ナレッジベース Q&A アシスタント（RayZher LINE Bot）\n'
+  },
+  invite_step_add_friend: {
+    zh: '① 加好友：',
+    ja: '① 友だち追加：'
+  },
+  invite_step_send_code: {
+    zh: '\n② 傳送邀請碼「',
+    ja: '\n② 招待コード「'
+  },
+  invite_after_add_friend: {
+    zh: '加好友後，傳送邀請碼「',
+    ja: '友だち追加後、招待コード「'
+  },
+  invite_usage_tail: {
+    zh: '」就能開始用。\n之後直接打字就能搜尋，例如：AFM、ISO、保險。',
+    ja: '」を送信すると利用開始できます。\nその後は直接文字を入力して検索できます（例：AFM、ISO、保険）。'
+  },
+  locked_msg: {
+    zh: '🔒 這是公司內部的 Q&A 小幫手。\n請輸入同事給你的「邀請碼」（6 碼英數字）開始使用。',
+    ja: '🔒 これは社内専用のQ&Aアシスタントです。\n同僚から共有された「招待コード」（英数字6桁）を入力して利用を開始してください。'
+  },
+  admin_setup_success: {
+    zh: '✅ 你已設為管理員，門禁已開啟（之後同事要輸入邀請碼才能查）。\n\n',
+    ja: '✅ 管理者に設定されました。アクセス制限が有効になりました（以降、同僚は招待コードを入力する必要があります）。\n\n'
+  },
+  invite_welcome: {
+    zh: '✅ 歡迎加入！\n\n使用方式：\n・直接打字＝搜尋（例：AFM、ISO、保險）\n・下方「📋 總覽」看所有項目\n・下方分類按鈕看該類題目',
+    ja: '✅ ご参加ありがとうございます！\n\n使い方：\n・直接入力＝検索（例：AFM、ISO、保険）\n・下の「📋 一覧」ですべての項目を表示\n・下のカテゴリボタンでその分類の質問を表示'
+  },
+  invite_too_many_tries: {
+    zh: '輸入錯誤太多次，請 30 分鐘後再試。',
+    ja: '入力エラーが多すぎます。30分後に再度お試しください。'
+  },
+  invite_code_invalid: {
+    zh: '邀請碼不對，請再確認一次（大小寫不拘）。',
+    ja: '招待コードが正しくありません。再度ご確認ください（大文字小文字は区別されません）。'
+  },
+  invite_code_renewed: {
+    zh: '🔄 已換新邀請碼（已加入的同事不受影響）。\n\n',
+    ja: '🔄 新しい招待コードを発行しました（すでに追加済みの同僚には影響ありません）。\n\n'
+  },
+  members_count_prefix: {
+    zh: '👥 已加入 ',
+    ja: '👥 参加者 '
+  },
+  members_count_suffix: {
+    zh: ' 人：\n',
+    ja: ' 名：\n'
+  },
+  unknown_user: {
+    zh: '(未知)',
+    ja: '(不明)'
+  },
+  members_remove_hint: {
+    zh: '\n\n要移除請打「移除 編號」',
+    ja: '\n\n削除する場合は「移除 番号」と入力してください'
+  },
+  members_empty: {
+    zh: '目前還沒有同事加入。打「邀請碼」取得要轉傳的文字。',
+    ja: 'まだ参加している同僚はいません。「邀請碼」と入力すると転送用テキストを取得できます。'
+  },
+  member_not_found: {
+    zh: '沒有這個編號，先打「成員」看清單。',
+    ja: '指定された番号がありません。まず「成員」で一覧をご確認ください。'
+  },
+  member_removed_prefix: {
+    zh: '已移除：',
+    ja: '削除しました：'
+  },
+  member_removed_suffix: {
+    zh: '（對方下次傳訊息會被要求重新輸入邀請碼；不想讓他再加入請打「換邀請碼」）',
+    ja: '（対象者は次回メッセージ送信時に招待コードの再入力が必要になります。再参加を防ぐには「換邀請碼」と入力してください）'
   }
 };
 
@@ -720,13 +804,14 @@ function addFriendUrl_() {
 
 function inviteText_() {
   var url = addFriendUrl_();
-  return '🔑 目前邀請碼：' + (prop_('INVITE_CODE') || newCode_()) + '\n\n可直接轉傳下面這段給同事 👇\n────────\n' +
-    '公司知識庫 Q&A 小幫手（RayZher LINE Bot）\n' + (url ? '① 加好友：' + url + '\n② ' : '加好友後，') +
-    '傳送邀請碼「' + prop_('INVITE_CODE') + '」就能開始用。\n之後直接打字就能搜尋，例如：AFM、ISO、保險。';
+  var code = prop_('INVITE_CODE') || newCode_();
+  var body = url ? (t_('invite_step_add_friend') + url + t_('invite_step_send_code') + code + t_('invite_usage_tail'))
+                 : (t_('invite_after_add_friend') + code + t_('invite_usage_tail'));
+  return t_('invite_current') + code + t_('invite_forward') + t_('invite_bot_title') + body;
 }
 
 function lockedMsg_() {
-  return { type: 'text', text: '🔒 這是公司內部的 Q&A 小幫手。\n請輸入同事給你的「邀請碼」（6 碼英數字）開始使用。' };
+  return { type: 'text', text: t_('locked_msg') };
 }
 
 // 沒權限時處理；回傳 true＝已處理（不要再往下）
@@ -735,7 +820,7 @@ function gate_(ev, q) {
   if (q === '設為管理員' && !admins_().length && uid) {
     setJson_('ADMINS', [uid]);
     newCode_();
-    reply_(ev.replyToken, [{ type: 'text', text: '✅ 你已設為管理員，門禁已開啟（之後同事要輸入邀請碼才能查）。\n\n' + inviteText_() }]);
+    reply_(ev.replyToken, [{ type: 'text', text: t_('admin_setup_success') + inviteText_() }]);
     return true;
   }
   if (allowed_(uid)) return false;
@@ -745,14 +830,14 @@ function gate_(ev, q) {
     lock.waitLock(10000);
     try { var m = members_(); m[uid] = { n: profileName_(uid), t: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd') }; setJson_('MEMBERS', m); }
     finally { lock.releaseLock(); }
-    reply_(ev.replyToken, [{ type: 'text', text: '✅ 歡迎加入！\n\n使用方式：\n・直接打字＝搜尋（例：AFM、ISO、保險）\n・下方「📋 總覽」看所有項目\n・下方分類按鈕看該類題目' }, overviewMsg_()]);
+    reply_(ev.replyToken, [{ type: 'text', text: t_('invite_welcome') }, overviewMsg_()]);
     return true;
   }
   if (ev.type === 'message' && code) {
     var c = CacheService.getScriptCache(), key = 'TRY_' + uid, n = Number(c.get(key) || 0) + 1;
     c.put(key, String(n), 1800);
-    if (n > 5) return reply_(ev.replyToken, [{ type: 'text', text: '輸入錯誤太多次，請 30 分鐘後再試。' }], true), true;
-    if (n > 1) return reply_(ev.replyToken, [{ type: 'text', text: '邀請碼不對，請再確認一次（大小寫不拘）。' }], true), true;
+    if (n > 5) return reply_(ev.replyToken, [{ type: 'text', text: t_('invite_too_many_tries') }], true), true;
+    if (n > 1) return reply_(ev.replyToken, [{ type: 'text', text: t_('invite_code_invalid') }], true), true;
   }
   if (ev.replyToken) reply_(ev.replyToken, [lockedMsg_()], true);
   return true;
@@ -781,19 +866,19 @@ function adminCmd_(ev, q) {
   if (!isAdmin_(ev.source && ev.source.userId)) return false;
   var say = function (t) { reply_(ev.replyToken, [{ type: 'text', text: t }]); return true; };
   if (q === '邀請碼') return say(inviteText_());
-  if (q === '換邀請碼') { newCode_(); return say('🔄 已換新邀請碼（已加入的同事不受影響）。\n\n' + inviteText_()); }
+  if (q === '換邀請碼') { newCode_(); return say(t_('invite_code_renewed') + inviteText_()); }
   var m = members_(), ids = Object.keys(m);
   if (q === '成員') {
-    return say(ids.length ? '👥 已加入 ' + ids.length + ' 人：\n' + ids.map(function (id, k) { return (k + 1) + '. ' + (m[id].n || '(未知)') + '　' + m[id].t; }).join('\n') + '\n\n要移除請打「移除 編號」' : '目前還沒有同事加入。打「邀請碼」取得要轉傳的文字。');
+    return say(ids.length ? t_('members_count_prefix') + ids.length + t_('members_count_suffix') + ids.map(function (id, k) { return (k + 1) + '. ' + (m[id].n || t_('unknown_user')) + '　' + m[id].t; }).join('\n') + t_('members_remove_hint') : t_('members_empty'));
   }
   var rm = /^移除\s*(\d+)$/.exec(q);
   if (rm) {
     var id = ids[Number(rm[1]) - 1];
-    if (!id) return say('沒有這個編號，先打「成員」看清單。');
-    var name = m[id].n || '(未知)';
+    if (!id) return say(t_('member_not_found'));
+    var name = m[id].n || t_('unknown_user');
     delete m[id];
     setJson_('MEMBERS', m);
-    return say('已移除：' + name + '（對方下次傳訊息會被要求重新輸入邀請碼；不想讓他再加入請打「換邀請碼」）');
+    return say(t_('member_removed_prefix') + name + t_('member_removed_suffix'));
   }
   return false;
 }
