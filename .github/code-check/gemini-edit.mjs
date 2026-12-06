@@ -17,20 +17,24 @@ const files = execSync('git ls-files', { encoding: 'utf8' }).split('\n')
 
 async function ask(prompt) {
   const models = (process.env.GEMINI_MODELS || 'gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest').split(',');
-  let last = '';
+  const errs = [];
   for (const m of models) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 16384, responseMimeType: 'application/json' } })
+        generationConfig: { temperature: 0.2, maxOutputTokens: 65536, responseMimeType: 'application/json' } })
     });
     const j = await r.json().catch(() => ({}));
     const c = j?.candidates?.[0] || {};
     const t = (c.content?.parts || []).map(p => p.text || '').join('').trim();
-    if (r.ok && t && c.finishReason === 'STOP') { try { return JSON.parse(t); } catch { last = `${m}: 回傳不是 JSON`; continue; } }
-    last = `${m}: HTTP ${r.status} ${c.finishReason || ''} ${j?.error?.message || ''}`.slice(0, 300);
+    if (r.ok && t && c.finishReason === 'STOP') {
+      const body = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+      try { return JSON.parse(body); } catch { errs.push(`${m}: 回傳不是 JSON（長度 ${t.length} 字）`); continue; }
+    }
+    const why = c.finishReason === 'MAX_TOKENS' ? '輸出太長被截斷，任務請拆小' : (j?.error?.message || '');
+    errs.push(`${m}: HTTP ${r.status} ${c.finishReason || ''} ${why}`.slice(0, 200));
   }
-  fail('Gemini 沒有可用的回應（' + last + '）');
+  fail('Gemini 沒有可用的回應（' + errs.join('；') + '）。若是任務太大，請把 Issue 拆成一次只改一兩個檔案的小任務。');
 }
 
 const pick = await ask(`你要在一個程式 repo 裡完成以下任務。先只選出需要修改的檔案（最多 3 個；要新增檔案就寫新檔名）。
