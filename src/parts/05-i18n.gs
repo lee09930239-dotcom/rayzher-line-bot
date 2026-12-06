@@ -79,6 +79,30 @@ var I18N = {
   view_all_suffix: {
     zh: ' 題',
     ja: '問)'
+  },
+  search_not_found_prefix: {
+    zh: '找不到「',
+    ja: '「'
+  },
+  search_not_found_suffix: {
+    zh: '」，試試換個關鍵字，或點下方「📋 總覽」看所有項目。',
+    ja: '」が見つかりませんでした。キーワードを変更するか、下の「📋 一覧」からすべての項目をご覧ください。'
+  },
+  search_alt_prefix: {
+    zh: '「',
+    ja: '「'
+  },
+  search_alt_suffix: {
+    zh: '」找到 ',
+    ja: '」の検索結果: '
+  },
+  search_alt_count: {
+    zh: ' 筆',
+    ja: '件'
+  },
+  no_answer: {
+    zh: '（尚無答案）',
+    ja: '（回答なし）'
   }
 };
 

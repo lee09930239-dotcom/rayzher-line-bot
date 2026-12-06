@@ -21,12 +21,12 @@ function search_(rows, q) {
 function searchMsg_(q) {
   var rows = rows_();
   var idx = search_(rows, q);
-  if (!idx.length) return { type: 'text', text: '找不到「' + q + '」，試試換個關鍵字，或點下方「📋 總覽」看所有項目。' };
+  if (!idx.length) return { type: 'text', text: t_('search_not_found_prefix') + q + t_('search_not_found_suffix') };
   var bubbles = idx.map(function (i) { return bubble_(rows[i], i, q); });
-  return { type: 'flex', altText: '「' + q + '」找到 ' + idx.length + ' 筆', contents: { type: 'carousel', contents: bubbles } };
+  return { type: 'flex', altText: t_('search_alt_prefix') + q + t_('search_alt_suffix') + idx.length + t_('search_alt_count'), contents: { type: 'carousel', contents: bubbles } };
 }
 
 function cut_(s, n) {
   s = String(s || '').replace(/\s+/g, ' ').trim();
-  return s.length > n ? s.slice(0, n) + '…' : (s || '（尚無答案）');
+  return s.length > n ? s.slice(0, n) + '…' : (s || t_('no_answer'));
 }
