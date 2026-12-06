@@ -17,10 +17,10 @@ function overviewMsg_(per) {
     var items = list.slice(0, per).map(function (i, k) {
       return {
         type: 'box', layout: 'horizontal', spacing: 'sm', paddingTop: '6px', paddingBottom: '6px',
-        action: { type: 'postback', label: t_('read_full'), data: 'full=' + i, displayText: t_('read_full') + '：' + cut_(rows[i][1], 20) },
+        action: { type: 'postback', label: t_('read_full'), data: 'full=' + i, displayText: t_('read_full') + '：' + cut_(qText_(rows[i]), 20) },
         contents: [
           { type: 'text', text: String(k + 1) + '.', size: 'sm', color: '#9CA3AF', flex: 0 },
-          { type: 'text', text: cut_(rows[i][1], 40), size: 'sm', color: '#1F2937', wrap: true, flex: 1 }
+          { type: 'text', text: cut_(qText_(rows[i]), 40), size: 'sm', color: '#1F2937', wrap: true, flex: 1 }
         ]
       };
     });

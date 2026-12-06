@@ -5,6 +5,9 @@ var SRC_RE = /\n\s*[【\[（(]?\s*(?:出典|出處|出处|來源|来源|出所|�
 var SRC_INLINE = /[（(]\s*(?:出典|出處|出处|來源|来源|出所)\s*[:：]([^）)]+)[）)]\s*$/;
 var KEY_COLOR = '#0B5394';
 
+function qText_(r) { return (LANG_ === 'ja' ? r[7] : r[6]) || r[1]; }
+function aText_(r) { return (LANG_ === 'ja' ? r[9] : r[8]) || r[2]; }
+
 // '答案…\n出典\n2026/10/21 エーサット、\n2026/10/23 ポシブル' → { body: '答案…', src: ['2026/10/21 エーサット', '2026/10/23 ポシブル'] }
 function splitSrc_(s) {
   s = String(s || '').replace(/\r/g, '').trim();
@@ -74,10 +77,10 @@ function catPill_(cat) {
 
 // 搜尋結果小卡：分類 → 問題（粗體）→ 答案前幾行 → 來源
 function bubble_(r, i, q) {
-  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(r[2]);
+  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(aText_(r));
   var words = String(q || '').trim().split(/\s+/).filter(String);
   var body = [catPill_(cat),
-    { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' },
+    { type: 'text', text: cut_(qText_(r), 60), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' },
     { type: 'separator', margin: 'md', color: '#E5E7EB' },
     richText_(cut_(sp.body, 80), words, { margin: 'md' })];
   if (sp.src.length) body.push({ type: 'text', text: '📎 ' + cut_(sp.src.join('、'), 40), size: 'xxs', color: '#9CA3AF', wrap: true, margin: 'md' });
@@ -86,7 +89,7 @@ function bubble_(r, i, q) {
     type: 'bubble', size: 'kilo',
     body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body },
     footer: { type: 'box', layout: 'vertical', paddingAll: '8px', contents: [
-      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: t_('read_full'), data: data, displayText: t_('read_full') + '：' + cut_(r[1], 20) } }] }
+      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: t_('read_full'), data: data, displayText: t_('read_full') + '：' + cut_(qText_(r), 20) } }] }
   };
 }
 
@@ -94,7 +97,7 @@ function bubble_(r, i, q) {
 function fullText_(i, q) {
   var r = rows_()[i];
   if (!r) return { type: 'text', text: t_('data_updated') };
-  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(r[2]);
+  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(aText_(r));
   var words = String(q || '').trim().split(/\s+/).filter(String);
   var ps = paras_(sp.body), used = 0, ansBox = [];
   for (var k = 0; k < ps.length && k < 25; k++) {
@@ -108,12 +111,12 @@ function fullText_(i, q) {
   var sb = srcBox_(sp.src, 'xs');
   if (sb) body.push(sb);
   return {
-    type: 'flex', altText: cut_(r[1], 60),
+    type: 'flex', altText: cut_(qText_(r), 60),
     contents: {
       type: 'bubble', size: 'giga',
       header: { type: 'box', layout: 'vertical', paddingAll: '16px', backgroundColor: '#F3F4F6', contents: [
         catPill_(cat),
-        { type: 'text', text: 'Q. ' + String(r[1] || '').slice(0, 300), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' }] },
+        { type: 'text', text: 'Q. ' + String(qText_(r) || '').slice(0, 300), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' }] },
       body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body }
     }
   };
