@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.0';
+var SERVER_VER = 'v0.4.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -30,7 +30,7 @@ function handle_(ev) {
   if (ev.type === 'unfollow') return;
   if (gate_(ev, q)) return;   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
   LANG_ = getLang_(ev.source && ev.source.userId);   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
-  if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。' }, overviewMsg_()]);
+  if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: t_('welcome') }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
     var m = /^full=(\d+)(?:&q=(.*))?$/.exec(data);
@@ -50,15 +50,15 @@ function handle_(ev) {
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
-  if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: '這個指令只有管理員能用。' }]);
+  if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
   if (q === '合併QA執行') {
-    reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
+    reply_(ev.replyToken, [{ type: 'text', text: t_('merge_start') }]);
     return push_(ev.source.userId, mergeRun_());
   }
   // 下方圖文選單的按鈕送出「分類名」（例：安全衛生）→ 直接列出該分類的題目
   var cat = q.replace(/^[^\u4e00-\u9fffA-Za-z]+/, '').trim();
   if (catNames_()[cat]) return reply_(ev.replyToken, [catListMsg_(cat, 1)]);
-  if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
+  if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: t_('version_prefix') + SERVER_VER + t_('version_index') + rows_().length }]);
   reply_(ev.replyToken, [searchMsg_(q)]);
 }
