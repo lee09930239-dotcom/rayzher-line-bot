@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.0';
+var SERVER_VER = 'v0.4.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -30,7 +30,7 @@ function handle_(ev) {
   if (ev.type === 'unfollow') return;
   if (gate_(ev, q)) return;   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
   LANG_ = getLang_(ev.source && ev.source.userId);   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
-  if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。' }, overviewMsg_()]);
+  if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: t_('welcome') }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
     var m = /^full=(\d+)(?:&q=(.*))?$/.exec(data);
@@ -50,17 +50,54 @@ function handle_(ev) {
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
-  if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: '這個指令只有管理員能用。' }]);
+  if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
   if (q === '合併QA執行') {
-    reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
+    reply_(ev.replyToken, [{ type: 'text', text: t_('merge_start') }]);
     return push_(ev.source.userId, mergeRun_());
   }
   // 下方圖文選單的按鈕送出「分類名」（例：安全衛生）→ 直接列出該分類的題目
   var cat = q.replace(/^[^\u4e00-\u9fffA-Za-z]+/, '').trim();
   if (catNames_()[cat]) return reply_(ev.replyToken, [catListMsg_(cat, 1)]);
-  if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
+  if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: t_('version_prefix') + SERVER_VER + t_('version_index') + rows_().length }]);
   reply_(ev.replyToken, [searchMsg_(q)]);
+}
+
+/* ---------- 國際化 (i18n) 對照表與翻譯函式 ---------- */
+var I18N = {
+  welcome: {
+    zh: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。',
+    ja: '社内Q&Aアシスタントへようこそ！直接入力して検索するか、下の「📋 一覧」をタップしてください。'
+  },
+  admin_only: {
+    zh: '這個指令只有管理員能用。',
+    ja: 'このコマンドは管理者のみ実行できます。'
+  },
+  merge_start: {
+    zh: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。',
+    ja: '営業QAの移行を開始します。約1分かかりますので、完了次第お知らせします。'
+  },
+  no_index: {
+    zh: '還沒建立索引，請先在 GAS 執行 setup',
+    ja: 'インデックスがまだ作成されていません。GASでsetupを実行してください。'
+  },
+  btn_overview: {
+    zh: '📋 總覽',
+    ja: '📋 一覧'
+  },
+  version_prefix: {
+    zh: 'RayZher LINE Bot ',
+    ja: 'RayZher LINE Bot '
+  },
+  version_index: {
+    zh: '\n索引筆數：',
+    ja: '\nインデックス件数：'
+  }
+};
+
+function t_(key) {
+  var e = I18N[key];
+  return e ? (e[LANG_] || e.zh) : key;
 }
 
 /* ---------- 部門選單 ---------- */
@@ -331,7 +368,7 @@ function prop_(k, d) {
 
 function sheet_() {
   var id = prop_('INDEX_SHEET');
-  if (!id) throw new Error('還沒建立索引，請先在 GAS 執行 setup');
+  if (!id) throw new Error(t_('no_index'));
   return SpreadsheetApp.openById(id).getSheets()[0];
 }
 
@@ -400,7 +437,7 @@ function addButtons_(messages) {
   if (!last) return messages;
   var items = [
     { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
-    { type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }
+    { type: 'action', action: { type: 'message', label: t_('btn_overview'), text: '總覽' } }
   ].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();
