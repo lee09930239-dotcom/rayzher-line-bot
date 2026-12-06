@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.2';
+var SERVER_VER = 'v0.4.3';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -144,6 +144,30 @@ var I18N = {
   view_all_suffix: {
     zh: ' 題',
     ja: '問)'
+  },
+  search_not_found_prefix: {
+    zh: '找不到「',
+    ja: '「'
+  },
+  search_not_found_suffix: {
+    zh: '」，試試換個關鍵字，或點下方「📋 總覽」看所有項目。',
+    ja: '」が見つかりませんでした。キーワードを変更するか、下の「📋 一覧」からすべての項目をご覧ください。'
+  },
+  search_alt_prefix: {
+    zh: '「',
+    ja: '「'
+  },
+  search_alt_suffix: {
+    zh: '」找到 ',
+    ja: '」の検索結果: '
+  },
+  search_alt_count: {
+    zh: ' 筆',
+    ja: '件'
+  },
+  no_answer: {
+    zh: '（尚無答案）',
+    ja: '（回答なし）'
   }
 };
 
@@ -402,14 +426,14 @@ function search_(rows, q) {
 function searchMsg_(q) {
   var rows = rows_();
   var idx = search_(rows, q);
-  if (!idx.length) return { type: 'text', text: '找不到「' + q + '」，試試換個關鍵字，或點下方「📋 總覽」看所有項目。' };
+  if (!idx.length) return { type: 'text', text: t_('search_not_found_prefix') + q + t_('search_not_found_suffix') };
   var bubbles = idx.map(function (i) { return bubble_(rows[i], i, q); });
-  return { type: 'flex', altText: '「' + q + '」找到 ' + idx.length + ' 筆', contents: { type: 'carousel', contents: bubbles } };
+  return { type: 'flex', altText: t_('search_alt_prefix') + q + t_('search_alt_suffix') + idx.length + t_('search_alt_count'), contents: { type: 'carousel', contents: bubbles } };
 }
 
 function cut_(s, n) {
   s = String(s || '').replace(/\s+/g, ' ').trim();
-  return s.length > n ? s.slice(0, n) + '…' : (s || '（尚無答案）');
+  return s.length > n ? s.slice(0, n) + '…' : (s || t_('no_answer'));
 }
 
 /* ---------- 索引（Google Sheet） ---------- */
