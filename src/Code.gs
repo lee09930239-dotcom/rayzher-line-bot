@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.3';
+var SERVER_VER = 'v0.4.4';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -168,6 +168,26 @@ var I18N = {
   no_answer: {
     zh: '（尚無答案）',
     ja: '（回答なし）'
+  },
+  uncategorized: {
+    zh: '未分類',
+    ja: '未分類'
+  },
+  src_title: {
+    zh: '📎 來源出處',
+    ja: '📎 出典'
+  },
+  data_updated: {
+    zh: '這筆資料已更新，請重新搜尋一次。',
+    ja: 'このデータは更新されました。もう一度検索してください。'
+  },
+  content_truncated: {
+    zh: '…（內容較長，以上為前段）',
+    ja: '…（長文のため、以上は前半部分です）'
+  },
+  ans_header: {
+    zh: 'A. 答案',
+    ja: 'A. 回答'
   }
 };
 
@@ -604,7 +624,7 @@ function srcBox_(src, size) {
   return {
     type: 'box', layout: 'vertical', margin: 'lg', spacing: 'xs',
     contents: [{ type: 'separator', color: '#E5E7EB' },
-      { type: 'text', text: '📎 來源出處', size: 'xxs', weight: 'bold', color: '#6B7280', margin: 'md' }]
+      { type: 'text', text: t_('src_title'), size: 'xxs', weight: 'bold', color: '#6B7280', margin: 'md' }]
       .concat(src.slice(0, 6).map(function (x) { return { type: 'text', text: '・' + x, size: size || 'xxs', color: '#6B7280', wrap: true }; }))
   };
 }
@@ -618,7 +638,7 @@ function catPill_(cat) {
 
 // 搜尋結果小卡：分類 → 問題（粗體）→ 答案前幾行 → 來源
 function bubble_(r, i, q) {
-  var cat = String(r[3] || '').trim() || '未分類', sp = splitSrc_(r[2]);
+  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(r[2]);
   var words = String(q || '').trim().split(/\s+/).filter(String);
   var body = [catPill_(cat),
     { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' },
@@ -630,24 +650,24 @@ function bubble_(r, i, q) {
     type: 'bubble', size: 'kilo',
     body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body },
     footer: { type: 'box', layout: 'vertical', paddingAll: '8px', contents: [
-      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: '看全文', data: data, displayText: '看全文：' + cut_(r[1], 20) } }] }
+      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: t_('read_full'), data: data, displayText: t_('read_full') + '：' + cut_(r[1], 20) } }] }
   };
 }
 
 // 看全文：上＝問題、中＝答案（分段＋重點粗體）、下＝來源出處
 function fullText_(i, q) {
   var r = rows_()[i];
-  if (!r) return { type: 'text', text: '這筆資料已更新，請重新搜尋一次。' };
-  var cat = String(r[3] || '').trim() || '未分類', sp = splitSrc_(r[2]);
+  if (!r) return { type: 'text', text: t_('data_updated') };
+  var cat = String(r[3] || '').trim() || t_('uncategorized'), sp = splitSrc_(r[2]);
   var words = String(q || '').trim().split(/\s+/).filter(String);
   var ps = paras_(sp.body), used = 0, ansBox = [];
   for (var k = 0; k < ps.length && k < 25; k++) {
-    if (used > 2500) { ansBox.push({ type: 'text', text: '…（內容較長，以上為前段）', size: 'xs', color: '#9CA3AF', margin: 'md' }); break; }
+    if (used > 2500) { ansBox.push({ type: 'text', text: t_('content_truncated'), size: 'xs', color: '#9CA3AF', margin: 'md' }); break; }
     used += ps[k].length;
     ansBox.push(richText_(ps[k], words, { margin: k ? 'md' : 'none' }));
   }
-  if (!ansBox.length) ansBox.push({ type: 'text', text: '（尚無答案）', size: 'sm', color: '#9CA3AF' });
-  var body = [{ type: 'text', text: 'A. 答案', size: 'xs', weight: 'bold', color: KEY_COLOR },
+  if (!ansBox.length) ansBox.push({ type: 'text', text: t_('no_answer'), size: 'sm', color: '#9CA3AF' });
+  var body = [{ type: 'text', text: t_('ans_header'), size: 'xs', weight: 'bold', color: KEY_COLOR },
     { type: 'box', layout: 'vertical', margin: 'sm', contents: ansBox }];
   var sb = srcBox_(sp.src, 'xs');
   if (sb) body.push(sb);

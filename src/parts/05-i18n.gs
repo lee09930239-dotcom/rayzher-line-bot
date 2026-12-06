@@ -103,6 +103,26 @@ var I18N = {
   no_answer: {
     zh: '（尚無答案）',
     ja: '（回答なし）'
+  },
+  uncategorized: {
+    zh: '未分類',
+    ja: '未分類'
+  },
+  src_title: {
+    zh: '📎 來源出處',
+    ja: '📎 出典'
+  },
+  data_updated: {
+    zh: '這筆資料已更新，請重新搜尋一次。',
+    ja: 'このデータは更新されました。もう一度検索してください。'
+  },
+  content_truncated: {
+    zh: '…（內容較長，以上為前段）',
+    ja: '…（長文のため、以上は前半部分です）'
+  },
+  ans_header: {
+    zh: 'A. 答案',
+    ja: 'A. 回答'
   }
 };
 
