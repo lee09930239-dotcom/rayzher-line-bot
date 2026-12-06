@@ -30,7 +30,9 @@ async function ask(prompt) {
     const t = (c.content?.parts || []).map(p => p.text || '').join('').trim();
     if (r.ok && t && c.finishReason === 'STOP') {
       const body = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-      try { return JSON.parse(body); } catch { errs.push(`${m}: 回傳不是 JSON（長度 ${t.length} 字）`); break; }
+      try { return JSON.parse(body); } catch {}
+      // 常見壞法：程式裡的 \s、\d 等沒有寫成 \\s → JSON 不合法。把不合法的反斜線補成兩個再試一次
+      try { return JSON.parse(body.replace(/\\([\s\S])/g, (all, ch) => '"\\/bfnrtu'.includes(ch) ? all : '\\\\' + ch)); } catch (x) { errs.push(`${m}: 回傳不是 JSON（長度 ${t.length} 字；${String(x.message).slice(0, 80)}）`); break; }
     }
     const why = c.finishReason === 'MAX_TOKENS' ? '輸出太長被截斷，任務請拆小' : (j?.error?.message || '');
     if (r.status === 503 && !tryN) continue;
