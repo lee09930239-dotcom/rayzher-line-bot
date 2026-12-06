@@ -20,11 +20,17 @@ async function ask(prompt) {
   const errs = [];
   for (const m of models) for (let tryN = 0; tryN < 2; tryN++) {
     if (tryN) await new Promise(ok => setTimeout(ok, 20000));   // 503 忙線：等 20 秒再試一次
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 65536, responseMimeType: 'application/json' } })
-    });
+    let r;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 65536, responseMimeType: 'application/json' } })
+      });
+    } catch (x) {   // 例如 5 分鐘沒回應（Headers Timeout）→ 換下一個模型
+      errs.push(`${m}: 連線失敗／逾時（${String(x.cause && x.cause.code || x.message).slice(0, 60)}）`);
+      break;
+    }
     const j = await r.json().catch(() => ({}));
     const c = j?.candidates?.[0] || {};
     const t = (c.content?.parts || []).map(p => p.text || '').join('').trim();
