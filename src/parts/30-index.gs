@@ -69,11 +69,11 @@ function syncIndex() {
 
 /* ---------- LINE 回覆 ---------- */
 // 每則回覆下方都帶一排分類按鈕（Quick Reply，跟 LINE 小秘書一樣；手機和電腦版都看得到）
-// 已經有按鈕（例如「下一頁」）的就排在最前面，總數最多 13 顆。
+// 最左邊固定「📋 總覽」，再來是已經有的按鈕（例如「下一頁」），總數最多 13 顆。
 function addButtons_(messages) {
   var last = messages[messages.length - 1];
   if (!last) return messages;
-  var items = (last.quickReply && last.quickReply.items) || [];
+  var items = [{ type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();
     Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).slice(0, 13 - items.length).forEach(function (c) {
@@ -85,7 +85,7 @@ function addButtons_(messages) {
   return messages;
 }
 
-function reply_(token, messages) {
+function reply_(token, messages, plain) {   // plain＝不加下方按鈕（還沒輸入邀請碼的人）
   var tok = prop_('LINE_TOKEN');
   if (!tok) {
     console.log('LINE_TOKEN 沒有設定');
@@ -96,7 +96,7 @@ function reply_(token, messages) {
     contentType: 'application/json',
     muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + tok },
-    payload: JSON.stringify({ replyToken: token, messages: addButtons_(messages) })
+    payload: JSON.stringify({ replyToken: token, messages: plain ? messages : addButtons_(messages) })
   });
   if (r.getResponseCode() !== 200) console.log('LINE 回覆失敗 ' + r.getResponseCode() + '：' + r.getContentText().slice(0, 300));
 }
