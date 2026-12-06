@@ -64,6 +64,7 @@ function syncIndex() {
   var sh = sheet_(), old = sh.getLastRow();
   if (old > 1) sh.getRange(2, 1, old - 1, 6).clearContent();
   if (out.length) sh.getRange(2, 1, out.length, 6).setValues(out);
+  try { fillTranslations(); } catch (e) { console.log('翻譯失敗：' + e); }
   return out.length;
 }
 
