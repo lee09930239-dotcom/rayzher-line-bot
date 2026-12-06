@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.0';
+var SERVER_VER = 'v0.4.2';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -63,6 +63,42 @@ function handle_(ev) {
   reply_(ev.replyToken, [searchMsg_(q)]);
 }
 
+var I18N = {
+  zh: {
+    welcome: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。',
+    noCategory: '目前索引尚無任何分類資料。',
+    selectCategoryTitle: '請選部門／分類：',
+    selectCategorySub: '點選下方分類查看該部門題目',
+    altMenu: '請選部門／分類：',
+    catNotFound: '找不到分類「{cat}」的題目，請重新輸入「選單」。',
+    noMoreQuestions: '「{cat}」沒有更多題目了。',
+    altCategoryList: '【{cat}】第 {p} 頁（共 {n} 題）',
+    nextPage: '下一頁'
+  },
+  ja: {
+    welcome: '社内 Q&A アシスタントへようこそ！キーワードを入力して検索するか、下の「📋 一覧」をタップしてください。',
+    noCategory: '現在、インデックスにカテゴリデータがありません。',
+    selectCategoryTitle: '部門・カテゴリを選択：',
+    selectCategorySub: '下のカテゴリをタップして該当部門の質問を表示',
+    altMenu: '部門・カテゴリを選択：',
+    catNotFound: 'カテゴリ「{cat}」の質問が見つかりませんでした。「メニュー」をもう一度入力してください。',
+    noMoreQuestions: '「{cat}」の質問はこれ以上ありません。',
+    altCategoryList: '【{cat}】{p} ページ目（全 {n} 件）',
+    nextPage: '次のページ'
+  }
+};
+
+function t_(key, vars) {
+  var dict = I18N[LANG_] || I18N.zh;
+  var s = dict[key] || I18N.zh[key] || key;
+  if (vars) {
+    Object.keys(vars).forEach(function (k) {
+      s = s.replace(new RegExp('\\{' + k + '\\}', 'g'), vars[k]);
+    });
+  }
+  return s;
+}
+
 /* ---------- 部門選單 ---------- */
 function catIcon_(cat) {
   var s = String(cat || '');
@@ -92,7 +128,7 @@ function catMenuMsg_() {
   var cats = Object.keys(counts).sort(function (a, b) {
     return counts[b] - counts[a];
   }).slice(0, 13);
-  if (!cats.length) return { type: 'text', text: '目前索引尚無任何分類資料。' };
+  if (!cats.length) return { type: 'text', text: t_('noCategory') };
 
   var rowBoxes = cats.map(function (c) {
     var n = counts[c];
@@ -153,7 +189,7 @@ function catMenuMsg_() {
 
   return {
     type: 'flex',
-    altText: '請選部門／分類：',
+    altText: t_('altMenu'),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -174,14 +210,14 @@ function catMenuMsg_() {
         contents: [
           {
             type: 'text',
-            text: '請選部門／分類：',
+            text: t_('selectCategoryTitle'),
             weight: 'bold',
             size: 'md',
             color: '#111827'
           },
           {
             type: 'text',
-            text: '點選下方分類查看該部門題目',
+            text: t_('selectCategorySub'),
             size: 'xs',
             color: '#6B7280'
           },
@@ -211,11 +247,11 @@ function catListMsg_(cat, page) {
     var c = String(r[3] || '').trim() || '未分類';
     if (c === cat) matched.push({ r: r, i: i });
   });
-  if (!matched.length) return { type: 'text', text: '找不到分類「' + cat + '」的題目，請重新輸入「選單」。' };
+  if (!matched.length) return { type: 'text', text: t_('catNotFound', { cat: cat }) };
 
   var start = (p - 1) * 10;
   var slice = matched.slice(start, start + 10);
-  if (!slice.length) return { type: 'text', text: '「' + cat + '」沒有更多題目了。' };
+  if (!slice.length) return { type: 'text', text: t_('noMoreQuestions', { cat: cat }) };
 
   var bubbles = slice.map(function (item) {
     return bubble_(item.r, item.i);
@@ -223,7 +259,7 @@ function catListMsg_(cat, page) {
 
   var msg = {
     type: 'flex',
-    altText: '【' + cat + '】第 ' + p + ' 頁（共 ' + matched.length + ' 題）',
+    altText: t_('altCategoryList', { cat: cat, p: p, n: matched.length }),
     contents: { type: 'carousel', contents: bubbles }
   };
 
@@ -233,7 +269,7 @@ function catListMsg_(cat, page) {
         type: 'action',
         action: {
           type: 'postback',
-          label: '下一頁',
+          label: t_('nextPage'),
           data: 'cat=' + cat + '&p=' + (p + 1),
           displayText: cat + ' 下一頁'
         }
