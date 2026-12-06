@@ -944,76 +944,34 @@ function callGemini_(prompt, apiKey) {
   return null;
 }
 
+// 每次最多叫 Gemini 15 次（免費額度）；原文語言看「題目」有沒有假名（答案裡常有日文公司名，不拿來判斷）
 function fillTranslations() {
   var apiKey = prop_('GEMINI_KEY');
   if (!apiKey) return;
   ensureLangProps_();
-  var rows = rows_();
-  var count = 0;
-  for (var i = 0; i < rows.length; i++) {
-    if (count >= 15) break;
-    var row = rows[i];
-    var id = row[0];
-    var q = String(row[1] || '');
-    var a = String(row[2] || '');
-    var qZh = String(row[6] || '');
-    var qJa = String(row[7] || '');
-    var aZh = String(row[8] || '');
-    var aJa = String(row[9] || '');
-
+  var rows = rows_(), calls = 0;
+  for (var i = 0; i < rows.length && calls < 15; i++) {
+    var r = rows[i], id = r[0], q = String(r[1] || ''), a = String(r[2] || '');
+    var t = { qZh: String(r[6] || ''), qJa: String(r[7] || ''), aZh: String(r[8] || ''), aJa: String(r[9] || '') };
     if (!q && !a) continue;
-
-    var isJa = /[぀-ヿ]/.test(q + a);
-    var needZh = !qZh || !aZh;
-    var needJa = !qJa || !aJa;
-
-    if (isJa) {
-      if (!needZh && !needJa) continue;
-      var targetQJa = qJa || q;
-      var targetAJa = aJa || a;
-      var targetQZh = qZh;
-      var targetAZh = aZh;
-
-      if (needZh) {
-        var prompt = '請將以下日文問答翻譯成台灣繁體中文。請只回覆 JSON 格式 {"q":"翻譯後的題目","a":"翻譯後的答案"}。\n題目：' + q + '\n答案：' + a;
-        var res = callGemini_(prompt, apiKey);
-        if (!res || !res.q || !res.a) continue;
-        targetQZh = res.q;
-        targetAZh = res.a;
-      }
-
-      var patchProps = {
-        '題目_中文': toRichText_(targetQZh),
-        '題目_日文': toRichText_(targetQJa),
-        '答案_中文': toRichText_(targetAZh),
-        '答案_日文': toRichText_(targetAJa)
-      };
-      notion_('pages/' + id, { properties: patchProps }, 'patch');
-      count++;
-    } else {
-      if (!needZh && !needJa) continue;
-      var targetQZh = qZh || q;
-      var targetAZh = aZh || a;
-      var targetQJa = qJa;
-      var targetAJa = aJa;
-
-      if (needJa) {
-        var prompt = '請將以下中文問答翻譯成自然的商務日文。請只回覆 JSON 格式 {"q":"翻譯後的題目","a":"翻譯後的答案"}。\n題目：' + q + '\n答案：' + a;
-        var res = callGemini_(prompt, apiKey);
-        if (!res || !res.q || !res.a) continue;
-        targetQJa = res.q;
-        targetAJa = res.a;
-      }
-
-      var patchProps = {
-        '題目_中文': toRichText_(targetQZh),
-        '題目_日文': toRichText_(targetQJa),
-        '答案_中文': toRichText_(targetAZh),
-        '答案_日文': toRichText_(targetAJa)
-      };
-      notion_('pages/' + id, { properties: patchProps }, 'patch');
-      count++;
+    var isJa = /[぀-ヿ]/.test(q || a);
+    var src = isJa ? 'Ja' : 'Zh', dst = isJa ? 'Zh' : 'Ja';
+    var needSrc = !t['q' + src] || (a && !t['a' + src]);
+    var needDst = !t['q' + dst] || (a && !t['a' + dst]);
+    if (!needSrc && !needDst) continue;
+    if (!t['q' + src]) t['q' + src] = q;
+    if (!t['a' + src]) t['a' + src] = a;
+    if (needDst) {
+      calls++;
+      var res = callGemini_((isJa ? '請將以下日文問答翻譯成台灣繁體中文。' : '請將以下中文問答翻譯成自然的商務日文。') +
+        '請只回覆 JSON 格式 {"q":"翻譯後的題目","a":"翻譯後的答案"}（沒有答案就回空字串）。\n題目：' + q + '\n答案：' + a, apiKey);
+      if (!res || !res.q) continue;
+      t['q' + dst] = res.q;
+      t['a' + dst] = res.a || '';
     }
+    notion_('pages/' + id, { properties: {
+      '題目_中文': toRichText_(t.qZh), '題目_日文': toRichText_(t.qJa),
+      '答案_中文': toRichText_(t.aZh), '答案_日文': toRichText_(t.aJa) } }, 'patch');
   }
 }
 
