@@ -3,8 +3,9 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.3.0';
+var SERVER_VER = 'v0.4.0';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
+var LANG_ = 'ja';
 var MAX_HITS = 10;
 
 /* ---------- LINE 進來 ---------- */
@@ -28,6 +29,7 @@ function handle_(ev) {
   var q = ev.type === 'message' && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
   if (ev.type === 'unfollow') return;
   if (gate_(ev, q)) return;   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
+  LANG_ = getLang_(ev.source && ev.source.userId);   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
   if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。' }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
@@ -39,6 +41,13 @@ function handle_(ev) {
   }
   if (!q) return;
   if (adminCmd_(ev, q)) return;
+  if (q === '日本語') { setLang_(ev.source.userId, 'ja'); return reply_(ev.replyToken, [{ type: 'text', text: '表示言語を日本語に切り替えました。' }]); }
+  if (q === '中文') { setLang_(ev.source.userId, 'zh'); return reply_(ev.replyToken, [{ type: 'text', text: '已切換成繁體中文。' }]); }
+  if (q === '🌐 中／日') {
+    var next = getLang_(ev.source.userId) === 'zh' ? 'ja' : 'zh';
+    setLang_(ev.source.userId, next);
+    return reply_(ev.replyToken, [{ type: 'text', text: next === 'zh' ? '已切換成繁體中文。' : '表示言語を日本語に切り替えました。' }]);
+  }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
   if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: '這個指令只有管理員能用。' }]);

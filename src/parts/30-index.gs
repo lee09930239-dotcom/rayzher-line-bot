@@ -73,7 +73,10 @@ function syncIndex() {
 function addButtons_(messages) {
   var last = messages[messages.length - 1];
   if (!last) return messages;
-  var items = [{ type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }].concat((last.quickReply && last.quickReply.items) || []);
+  var items = [
+    { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
+    { type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }
+  ].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();
     Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).slice(0, 13 - items.length).forEach(function (c) {
