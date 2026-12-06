@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.2.2';
+var SERVER_VER = 'v0.3.0';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var MAX_HITS = 10;
 
@@ -25,18 +25,23 @@ function doPost(e) {
 }
 
 function handle_(ev) {
+  var q = ev.type === 'message' && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
+  if (ev.type === 'unfollow') return;
+  if (gate_(ev, q)) return;   // 🔑 沒輸入邀請碼的人到這裡就停（50-invite.gs）
+  if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。' }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
-    var m = /^full=(\d+)$/.exec(data);
-    if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]))]);
+    var m = /^full=(\d+)(?:&q=(.*))?$/.exec(data);
+    if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]), m[2] ? decodeURIComponent(m[2]) : '')]);
     var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
     if (cm) return reply_(ev.replyToken, [catListMsg_(cm[1], Number(cm[2] || 1))]);
     return;
   }
-  if (ev.type !== 'message' || ev.message.type !== 'text') return;
-  var q = String(ev.message.text || '').trim();
   if (!q) return;
+  if (adminCmd_(ev, q)) return;
+  if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: '這個指令只有管理員能用。' }]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
   if (q === '合併QA執行') {
     reply_(ev.replyToken, [{ type: 'text', text: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。' }]);
@@ -229,6 +234,53 @@ function catListMsg_(cat, page) {
   return msg;
 }
 
+/* ---------- 📋 全部項目總覽 ---------- */
+// 快速選單最左邊「📋 總覽」→ 每個分類一張卡，卡上直接列題目，點題目＝看全文。
+var OV_PER_CARD = 12;   // 每張卡最多列幾題，超過就放「看全部 N 題」（整則超過 LINE 50KB 上限時自動減少）
+
+function overviewMsg_(per) {
+  per = per || OV_PER_CARD;
+  var rows = rows_(), groups = {};
+  rows.forEach(function (r, i) {
+    var c = String(r[3] || '').trim() || '未分類';
+    (groups[c] = groups[c] || []).push(i);
+  });
+  var cats = Object.keys(groups).sort(function (a, b) { return groups[b].length - groups[a].length; }).slice(0, 12);
+  if (!cats.length) return { type: 'text', text: '目前索引尚無任何資料。' };
+
+  var bubbles = cats.map(function (c) {
+    var list = groups[c];
+    var items = list.slice(0, per).map(function (i, k) {
+      return {
+        type: 'box', layout: 'horizontal', spacing: 'sm', paddingTop: '6px', paddingBottom: '6px',
+        action: { type: 'postback', label: '看全文', data: 'full=' + i, displayText: '看全文：' + cut_(rows[i][1], 20) },
+        contents: [
+          { type: 'text', text: String(k + 1) + '.', size: 'sm', color: '#9CA3AF', flex: 0 },
+          { type: 'text', text: cut_(rows[i][1], 40), size: 'sm', color: '#1F2937', wrap: true, flex: 1 }
+        ]
+      };
+    });
+    var body = [
+      { type: 'text', text: catIcon_(c) + ' ' + c, weight: 'bold', size: 'lg', color: '#111827', wrap: true },
+      { type: 'text', text: '共 ' + list.length + ' 題・點題目看答案', size: 'xs', color: '#6B7280', margin: 'xs' },
+      { type: 'separator', margin: 'md', color: '#E5E7EB' },
+      { type: 'box', layout: 'vertical', margin: 'sm', contents: items }
+    ];
+    var b = { type: 'bubble', size: 'mega', body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body } };
+    if (list.length > per) {
+      b.footer = {
+        type: 'box', layout: 'vertical', paddingAll: '8px',
+        contents: [{ type: 'button', style: 'link', height: 'sm',
+          action: { type: 'postback', label: '看全部 ' + list.length + ' 題', data: 'cat=' + c, displayText: c } }]
+      };
+    }
+    return b;
+  });
+  var msg = { type: 'flex', altText: '📋 全部項目總覽（' + rows.length + ' 題）', contents: { type: 'carousel', contents: bubbles } };
+  if (per > 4 && encodeURIComponent(JSON.stringify(msg)).replace(/%[0-9A-F]{2}/g, 'x').length > 45000) return overviewMsg_(per - 2);
+  return msg;
+}
+
 /* ---------- 搜尋 ---------- */
 function norm_(s) {
   return String(s || '').normalize('NFKC').toLowerCase();
@@ -252,45 +304,14 @@ function search_(rows, q) {
 function searchMsg_(q) {
   var rows = rows_();
   var idx = search_(rows, q);
-  if (!idx.length) return { type: 'text', text: '找不到「' + q + '」，試試換個關鍵字，或打「選單」。' };
-  var bubbles = idx.map(function (i) { return bubble_(rows[i], i); });
+  if (!idx.length) return { type: 'text', text: '找不到「' + q + '」，試試換個關鍵字，或點下方「📋 總覽」看所有項目。' };
+  var bubbles = idx.map(function (i) { return bubble_(rows[i], i, q); });
   return { type: 'flex', altText: '「' + q + '」找到 ' + idx.length + ' 筆', contents: { type: 'carousel', contents: bubbles } };
 }
 
 function cut_(s, n) {
   s = String(s || '').replace(/\s+/g, ' ').trim();
   return s.length > n ? s.slice(0, n) + '…' : (s || '（尚無答案）');
-}
-
-function bubble_(r, i) {
-  return {
-    type: 'bubble',
-    size: 'kilo',
-    body: {
-      type: 'box',
-      layout: 'vertical',
-      spacing: 'sm',
-      contents: [
-        { type: 'text', text: r[3] || '未分類', size: 'xs', color: '#888888' },
-        { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'md', wrap: true },
-        { type: 'text', text: cut_(r[2], 80), size: 'sm', wrap: true, color: '#333333' }
-      ]
-    },
-    footer: {
-      type: 'box',
-      layout: 'vertical',
-      contents: [
-        { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: '看全文', data: 'full=' + i, displayText: '看全文：' + cut_(r[1], 20) } }
-      ]
-    }
-  };
-}
-
-function fullText_(i) {
-  var r = rows_()[i];
-  if (!r) return { type: 'text', text: '這筆資料已更新，請重新搜尋一次。' };
-  var t = '【' + (r[3] || '未分類') + '】' + r[1] + '\n\n' + (r[2] || '（尚無答案）');
-  return { type: 'text', text: t.slice(0, 4900) };
 }
 
 /* ---------- 索引（Google Sheet） ---------- */
@@ -364,11 +385,11 @@ function syncIndex() {
 
 /* ---------- LINE 回覆 ---------- */
 // 每則回覆下方都帶一排分類按鈕（Quick Reply，跟 LINE 小秘書一樣；手機和電腦版都看得到）
-// 已經有按鈕（例如「下一頁」）的就排在最前面，總數最多 13 顆。
+// 最左邊固定「📋 總覽」，再來是已經有的按鈕（例如「下一頁」），總數最多 13 顆。
 function addButtons_(messages) {
   var last = messages[messages.length - 1];
   if (!last) return messages;
-  var items = (last.quickReply && last.quickReply.items) || [];
+  var items = [{ type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();
     Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).slice(0, 13 - items.length).forEach(function (c) {
@@ -380,7 +401,7 @@ function addButtons_(messages) {
   return messages;
 }
 
-function reply_(token, messages) {
+function reply_(token, messages, plain) {   // plain＝不加下方按鈕（還沒輸入邀請碼的人）
   var tok = prop_('LINE_TOKEN');
   if (!tok) {
     console.log('LINE_TOKEN 沒有設定');
@@ -391,9 +412,227 @@ function reply_(token, messages) {
     contentType: 'application/json',
     muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + tok },
-    payload: JSON.stringify({ replyToken: token, messages: addButtons_(messages) })
+    payload: JSON.stringify({ replyToken: token, messages: plain ? messages : addButtons_(messages) })
   });
   if (r.getResponseCode() !== 200) console.log('LINE 回覆失敗 ' + r.getResponseCode() + '：' + r.getContentText().slice(0, 300));
+}
+
+/* ---------- 回覆排版：問題／答案／來源出處 分開 ---------- */
+// 答案文字最後的「出典／出處／來源 …」會被拆出來，放到卡片最下面「📎 來源出處」。
+// 重點字（搜尋的關鍵字、AFM/ECD 這類英文縮寫、數字＋單位）自動加粗變色。
+var SRC_RE = /\n\s*[【\[（(]?\s*(?:出典|出處|出处|來源|来源|出所|ソース|Source)\s*[】\]）)]?\s*(?:[:：]\s*|\n\s*)/i;
+var SRC_INLINE = /[（(]\s*(?:出典|出處|出处|來源|来源|出所)\s*[:：]([^）)]+)[）)]\s*$/;
+var KEY_COLOR = '#0B5394';
+
+// '答案…\n出典\n2026/10/21 エーサット、\n2026/10/23 ポシブル' → { body: '答案…', src: ['2026/10/21 エーサット', '2026/10/23 ポシブル'] }
+function splitSrc_(s) {
+  s = String(s || '').replace(/\r/g, '').trim();
+  var m = SRC_RE.exec(s), src = [], tail = null;
+  if (m) { tail = s.slice(m.index + m[0].length); s = s.slice(0, m.index).trim(); }
+  else if ((m = SRC_INLINE.exec(s))) { tail = m[1]; s = s.slice(0, m.index).trim(); }
+  if (tail !== null) {
+    src = tail.split(/[、，,;；\n]+/).map(function (x) { return x.replace(/[)）】\]]\s*$/, '').trim(); }).filter(String);
+  }
+  return { body: s, src: src };
+}
+
+// 長段落依句號切成約 90 字一段
+function paras_(s) {
+  var out = [];
+  String(s || '').split(/\n+/).forEach(function (line) {
+    line = line.trim();
+    if (!line) return;
+    if (line.length <= 90) return out.push(line);
+    var buf = '';
+    (line.match(/[^。！？!?]+[。！？!?」』）)]*/g) || [line]).forEach(function (sen) {
+      if (buf && (buf + sen).length > 90) { out.push(buf); buf = ''; }
+      buf += sen;
+    });
+    if (buf) out.push(buf);
+  });
+  return out;
+}
+
+// 一段文字 → Flex text，重點字變粗體
+function richText_(s, words, extra) {
+  var esc = function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+  var parts = ['[A-Z][A-Z0-9]*[-‐]?[A-Z0-9]{1,}', '\\d[\\d,.]*\\s?(?:%|％|℃|mm|cm|kg|年|ヶ月|か月|ヵ月|日|件|台|名|人|社|万|萬|億|円|元)'];
+  (words || []).forEach(function (w) { if (w && w.length >= 2) parts.unshift(esc(w)); });
+  var re = new RegExp(parts.join('|'), 'g'), spans = [], last = 0, m;
+  while ((m = re.exec(s))) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    if (m.index > last) spans.push({ type: 'span', text: s.slice(last, m.index) });
+    spans.push({ type: 'span', text: m[0], weight: 'bold', color: KEY_COLOR });
+    last = m.index + m[0].length;
+  }
+  var t = { type: 'text', text: s, wrap: true, size: 'sm', color: '#374151', lineSpacing: '4px' };
+  if (spans.length) {
+    if (last < s.length) spans.push({ type: 'span', text: s.slice(last) });
+    t.contents = spans;
+  }
+  for (var k in extra || {}) t[k] = extra[k];
+  return t;
+}
+
+function srcBox_(src, size) {
+  if (!src.length) return null;
+  return {
+    type: 'box', layout: 'vertical', margin: 'lg', spacing: 'xs',
+    contents: [{ type: 'separator', color: '#E5E7EB' },
+      { type: 'text', text: '📎 來源出處', size: 'xxs', weight: 'bold', color: '#6B7280', margin: 'md' }]
+      .concat(src.slice(0, 6).map(function (x) { return { type: 'text', text: '・' + x, size: size || 'xxs', color: '#6B7280', wrap: true }; }))
+  };
+}
+
+function catPill_(cat) {
+  return { type: 'box', layout: 'horizontal', contents: [{
+    type: 'box', layout: 'vertical', flex: 0, paddingStart: '8px', paddingEnd: '8px', paddingTop: '2px', paddingBottom: '2px',
+    cornerRadius: '10px', backgroundColor: '#EEF2F7',
+    contents: [{ type: 'text', text: catIcon_(cat) + ' ' + cat, size: 'xxs', color: '#4B5563' }] }] };
+}
+
+// 搜尋結果小卡：分類 → 問題（粗體）→ 答案前幾行 → 來源
+function bubble_(r, i, q) {
+  var cat = String(r[3] || '').trim() || '未分類', sp = splitSrc_(r[2]);
+  var words = String(q || '').trim().split(/\s+/).filter(String);
+  var body = [catPill_(cat),
+    { type: 'text', text: cut_(r[1], 60), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' },
+    { type: 'separator', margin: 'md', color: '#E5E7EB' },
+    richText_(cut_(sp.body, 80), words, { margin: 'md' })];
+  if (sp.src.length) body.push({ type: 'text', text: '📎 ' + cut_(sp.src.join('、'), 40), size: 'xxs', color: '#9CA3AF', wrap: true, margin: 'md' });
+  var data = 'full=' + i + (q ? '&q=' + encodeURIComponent(String(q).slice(0, 20)) : '');
+  return {
+    type: 'bubble', size: 'kilo',
+    body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body },
+    footer: { type: 'box', layout: 'vertical', paddingAll: '8px', contents: [
+      { type: 'button', style: 'link', height: 'sm', action: { type: 'postback', label: '看全文', data: data, displayText: '看全文：' + cut_(r[1], 20) } }] }
+  };
+}
+
+// 看全文：上＝問題、中＝答案（分段＋重點粗體）、下＝來源出處
+function fullText_(i, q) {
+  var r = rows_()[i];
+  if (!r) return { type: 'text', text: '這筆資料已更新，請重新搜尋一次。' };
+  var cat = String(r[3] || '').trim() || '未分類', sp = splitSrc_(r[2]);
+  var words = String(q || '').trim().split(/\s+/).filter(String);
+  var ps = paras_(sp.body), used = 0, ansBox = [];
+  for (var k = 0; k < ps.length && k < 25; k++) {
+    if (used > 2500) { ansBox.push({ type: 'text', text: '…（內容較長，以上為前段）', size: 'xs', color: '#9CA3AF', margin: 'md' }); break; }
+    used += ps[k].length;
+    ansBox.push(richText_(ps[k], words, { margin: k ? 'md' : 'none' }));
+  }
+  if (!ansBox.length) ansBox.push({ type: 'text', text: '（尚無答案）', size: 'sm', color: '#9CA3AF' });
+  var body = [{ type: 'text', text: 'A. 答案', size: 'xs', weight: 'bold', color: KEY_COLOR },
+    { type: 'box', layout: 'vertical', margin: 'sm', contents: ansBox }];
+  var sb = srcBox_(sp.src, 'xs');
+  if (sb) body.push(sb);
+  return {
+    type: 'flex', altText: cut_(r[1], 60),
+    contents: {
+      type: 'bubble', size: 'giga',
+      header: { type: 'box', layout: 'vertical', paddingAll: '16px', backgroundColor: '#F3F4F6', contents: [
+        catPill_(cat),
+        { type: 'text', text: 'Q. ' + String(r[1] || '').slice(0, 300), weight: 'bold', size: 'lg', color: '#111827', wrap: true, margin: 'md' }] },
+      body: { type: 'box', layout: 'vertical', paddingAll: '16px', contents: body }
+    }
+  };
+}
+
+/* ---------- 🔑 邀請碼（只有輸入過邀請碼的人才能查） ---------- */
+// 指令碼屬性（程式自動寫，不用手動設）：ADMINS（管理員 userId 清單）、INVITE_CODE、MEMBERS（已加入的同事）
+// 上線後 Josh 第一個打「設為管理員」→ 成為管理員並開啟門禁；之前沒有管理員時維持開放（和現在一樣）。
+// 管理員指令：邀請碼／換邀請碼／成員／移除 N
+var CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function jsonProp_(k, d) { try { return JSON.parse(prop_(k) || '') || d; } catch (e) { return d; } }
+function setJson_(k, v) { PropertiesService.getScriptProperties().setProperty(k, JSON.stringify(v)); }
+function admins_() { return jsonProp_('ADMINS', []); }
+function members_() { return jsonProp_('MEMBERS', {}); }
+function isAdmin_(uid) { return !!uid && admins_().indexOf(uid) >= 0; }
+function allowed_(uid) { return !admins_().length || isAdmin_(uid) || !!members_()[uid]; }
+
+function newCode_() {
+  var s = '';
+  for (var k = 0; k < 6; k++) s += CODE_CHARS.charAt(Math.floor(Math.random() * CODE_CHARS.length));
+  PropertiesService.getScriptProperties().setProperty('INVITE_CODE', s);
+  return s;
+}
+
+function profileName_(uid) {
+  try {
+    var r = UrlFetchApp.fetch('https://api.line.me/v2/bot/profile/' + uid, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') } });
+    return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).displayName : '';
+  } catch (e) { return ''; }
+}
+
+function addFriendUrl_() {
+  try {
+    var r = UrlFetchApp.fetch('https://api.line.me/v2/bot/info', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') } });
+    var id = r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).basicId : '';
+    return id ? 'https://line.me/R/ti/p/' + encodeURIComponent(id) : '';
+  } catch (e) { return ''; }
+}
+
+function inviteText_() {
+  var url = addFriendUrl_();
+  return '🔑 目前邀請碼：' + (prop_('INVITE_CODE') || newCode_()) + '\n\n可直接轉傳下面這段給同事 👇\n────────\n' +
+    '公司知識庫 Q&A 小幫手（RayZher LINE Bot）\n' + (url ? '① 加好友：' + url + '\n② ' : '加好友後，') +
+    '傳送邀請碼「' + prop_('INVITE_CODE') + '」就能開始用。\n之後直接打字就能搜尋，例如：AFM、ISO、保險。';
+}
+
+function lockedMsg_() {
+  return { type: 'text', text: '🔒 這是公司內部的 Q&A 小幫手。\n請輸入同事給你的「邀請碼」（6 碼英數字）開始使用。' };
+}
+
+// 沒權限時處理；回傳 true＝已處理（不要再往下）
+function gate_(ev, q) {
+  var uid = ev.source && ev.source.userId;
+  if (q === '設為管理員' && !admins_().length && uid) {
+    setJson_('ADMINS', [uid]);
+    newCode_();
+    reply_(ev.replyToken, [{ type: 'text', text: '✅ 你已設為管理員，門禁已開啟（之後同事要輸入邀請碼才能查）。\n\n' + inviteText_() }]);
+    return true;
+  }
+  if (allowed_(uid)) return false;
+  var code = String(q || '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+  if (code && code === prop_('INVITE_CODE').toUpperCase()) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try { var m = members_(); m[uid] = { n: profileName_(uid), t: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd') }; setJson_('MEMBERS', m); }
+    finally { lock.releaseLock(); }
+    reply_(ev.replyToken, [{ type: 'text', text: '✅ 歡迎加入！\n\n使用方式：\n・直接打字＝搜尋（例：AFM、ISO、保險）\n・下方「📋 總覽」看所有項目\n・下方分類按鈕看該類題目' }, overviewMsg_()]);
+    return true;
+  }
+  if (ev.type === 'message' && code) {
+    var c = CacheService.getScriptCache(), key = 'TRY_' + uid, n = Number(c.get(key) || 0) + 1;
+    c.put(key, String(n), 1800);
+    if (n > 5) return reply_(ev.replyToken, [{ type: 'text', text: '輸入錯誤太多次，請 30 分鐘後再試。' }], true), true;
+    if (n > 1) return reply_(ev.replyToken, [{ type: 'text', text: '邀請碼不對，請再確認一次（大小寫不拘）。' }], true), true;
+  }
+  if (ev.replyToken) reply_(ev.replyToken, [lockedMsg_()], true);
+  return true;
+}
+
+// 管理員指令；回傳 true＝已處理
+function adminCmd_(ev, q) {
+  if (!isAdmin_(ev.source && ev.source.userId)) return false;
+  var say = function (t) { reply_(ev.replyToken, [{ type: 'text', text: t }]); return true; };
+  if (q === '邀請碼') return say(inviteText_());
+  if (q === '換邀請碼') { newCode_(); return say('🔄 已換新邀請碼（已加入的同事不受影響）。\n\n' + inviteText_()); }
+  var m = members_(), ids = Object.keys(m);
+  if (q === '成員') {
+    return say(ids.length ? '👥 已加入 ' + ids.length + ' 人：\n' + ids.map(function (id, k) { return (k + 1) + '. ' + (m[id].n || '(未知)') + '　' + m[id].t; }).join('\n') + '\n\n要移除請打「移除 編號」' : '目前還沒有同事加入。打「邀請碼」取得要轉傳的文字。');
+  }
+  var rm = /^移除\s*(\d+)$/.exec(q);
+  if (rm) {
+    var id = ids[Number(rm[1]) - 1];
+    if (!id) return say('沒有這個編號，先打「成員」看清單。');
+    var name = m[id].n || '(未知)';
+    delete m[id];
+    setJson_('MEMBERS', m);
+    return say('已移除：' + name + '（對方下次傳訊息會被要求重新輸入邀請碼；不想讓他再加入請打「換邀請碼」）');
+  }
+  return false;
 }
 
 /* ---------- 一次性：営業QA 複製進問卷資料庫（原 DB 不動） ---------- */
