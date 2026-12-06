@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.0';
+var SERVER_VER = 'v0.4.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -295,15 +295,16 @@ function norm_(s) {
   return String(s || '').normalize('NFKC').toLowerCase();
 }
 
-// rows: [[id, 題目, 答案, 分類, url, last_edited], ...]
+// rows: [[id, 題目, 答案, 分類, url, last_edited, 題目_中文, 題目_日文, 答案_中文, 答案_日文], ...]
 function search_(rows, q) {
   var words = norm_(q).split(/\s+/).filter(String);
   var hits = [];
   rows.forEach(function (r, i) {
     var t = norm_(r[1]), a = norm_(r[2]);
-    var ok = words.every(function (w) { return t.indexOf(w) >= 0 || a.indexOf(w) >= 0; });
+    var tZh = norm_(r[6]), tJa = norm_(r[7]), aZh = norm_(r[8]), aJa = norm_(r[9]);
+    var ok = words.every(function (w) { return t.indexOf(w) >= 0 || a.indexOf(w) >= 0 || tZh.indexOf(w) >= 0 || tJa.indexOf(w) >= 0 || aZh.indexOf(w) >= 0 || aJa.indexOf(w) >= 0; });
     if (!ok) return;
-    var score = words.filter(function (w) { return t.indexOf(w) >= 0; }).length;
+    var score = words.filter(function (w) { return t.indexOf(w) >= 0 || tZh.indexOf(w) >= 0 || tJa.indexOf(w) >= 0; }).length;
     hits.push({ i: i, score: score });
   });
   hits.sort(function (x, y) { return y.score - x.score || x.i - y.i; });
@@ -337,14 +338,14 @@ function sheet_() {
 
 function rows_() {
   var sh = sheet_(), n = sh.getLastRow();
-  return n < 2 ? [] : sh.getRange(2, 1, n - 1, 6).getValues();
+  return n < 2 ? [] : sh.getRange(2, 1, n - 1, 10).getValues();
 }
 
 function setup() {
   var props = PropertiesService.getScriptProperties();
   if (!prop_('INDEX_SHEET')) {
     var ss = SpreadsheetApp.create('RayZherBot_索引');
-    ss.getSheets()[0].getRange(1, 1, 1, 6).setValues([['id', '題目', '答案', '分類', 'url', 'last_edited']]);
+    ss.getSheets()[0].getRange(1, 1, 1, 10).setValues([['id', '題目', '答案', '分類', 'url', 'last_edited', '題目_中文', '題目_日文', '答案_中文', '答案_日文']]);
     props.setProperty('INDEX_SHEET', ss.getId());
   }
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -381,14 +382,14 @@ function syncIndex() {
     var r = notion_('databases/' + db + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 });
     (r.results || []).forEach(function (pg) {
       var pr = pg.properties || {};
-      out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time]);
+      out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time, txt_(pr['題目_中文']), txt_(pr['題目_日文']), txt_(pr['答案_中文']).slice(0, 45000), txt_(pr['答案_日文']).slice(0, 45000)]);
     });
     if (!r.has_more) break;
     cur = r.next_cursor;
   }
   var sh = sheet_(), old = sh.getLastRow();
-  if (old > 1) sh.getRange(2, 1, old - 1, 6).clearContent();
-  if (out.length) sh.getRange(2, 1, out.length, 6).setValues(out);
+  if (old > 1) sh.getRange(2, 1, old - 1, 10).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, 10).setValues(out);
   return out.length;
 }
 
