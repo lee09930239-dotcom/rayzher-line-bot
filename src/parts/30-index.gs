@@ -6,7 +6,7 @@ function prop_(k, d) {
 
 function sheet_() {
   var id = prop_('INDEX_SHEET');
-  if (!id) throw new Error('還沒建立索引，請先在 GAS 執行 setup');
+  if (!id) throw new Error(t_('err_no_index'));
   return SpreadsheetApp.openById(id).getSheets()[0];
 }
 
@@ -75,7 +75,7 @@ function addButtons_(messages) {
   if (!last) return messages;
   var items = [
     { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
-    { type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }
+    { type: 'action', action: { type: 'message', label: t_('btn_overview'), text: '總覽' } }
   ].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();

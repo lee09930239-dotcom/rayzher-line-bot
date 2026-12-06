@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.0';
+var SERVER_VER = 'v0.4.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -61,6 +61,47 @@ function handle_(ev) {
   if (catNames_()[cat]) return reply_(ev.replyToken, [catListMsg_(cat, 1)]);
   if (q === '版本') return reply_(ev.replyToken, [{ type: 'text', text: 'RayZher LINE Bot ' + SERVER_VER + '\n索引筆數：' + rows_().length }]);
   reply_(ev.replyToken, [searchMsg_(q)]);
+}
+
+// 多國語系對照表與翻譯輔助函式
+var I18N = {
+  welcome: {
+    zh: '歡迎使用公司 Q&A 小幫手！直接打字就能搜尋，或點下方「📋 總覽」。',
+    ja: '社内Q&Aアシスタントへようこそ！キーワードを入力して検索するか、下の「📋 一覧」をタップしてください。'
+  },
+  lang_switched_zh: {
+    zh: '已切換成繁體中文。',
+    ja: '繁体中国語に切り替えました。'
+  },
+  lang_switched_ja: {
+    zh: '已切換成日文。',
+    ja: '表示言語を日本語に切り替えました。'
+  },
+  admin_only: {
+    zh: '這個指令只有管理員能用。',
+    ja: 'このコマンドは管理者のみ使用できます。'
+  },
+  merge_qa_start: {
+    zh: '開始搬移営業QA，約 1 分鐘，完成後會再通知你。',
+    ja: '営業QAの移行を開始します。約1分かかります。完了後に再度お知らせします。'
+  },
+  index_count: {
+    zh: '索引筆數：',
+    ja: 'インデックス件数：'
+  },
+  btn_overview: {
+    zh: '📋 總覽',
+    ja: '📋 一覧'
+  },
+  err_no_index: {
+    zh: '還沒建立索引，請先在 GAS 執行 setup',
+    ja: 'インデックスが未作成です。先にGASでsetupを実行してください。'
+  }
+};
+
+function t_(key) {
+  var e = I18N[key];
+  return e ? (e[LANG_] || e.zh) : key;
 }
 
 /* ---------- 部門選單 ---------- */
@@ -331,7 +372,7 @@ function prop_(k, d) {
 
 function sheet_() {
   var id = prop_('INDEX_SHEET');
-  if (!id) throw new Error('還沒建立索引，請先在 GAS 執行 setup');
+  if (!id) throw new Error(t_('err_no_index'));
   return SpreadsheetApp.openById(id).getSheets()[0];
 }
 
@@ -400,7 +441,7 @@ function addButtons_(messages) {
   if (!last) return messages;
   var items = [
     { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
-    { type: 'action', action: { type: 'message', label: '📋 總覽', text: '總覽' } }
+    { type: 'action', action: { type: 'message', label: t_('btn_overview'), text: '總覽' } }
   ].concat((last.quickReply && last.quickReply.items) || []);
   try {
     var m = catNames_();
