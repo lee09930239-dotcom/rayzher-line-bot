@@ -73,6 +73,24 @@ function gate_(ev, q) {
   return true;
 }
 
+function getLang_(uid) {
+  var langs = jsonProp_('LANGS', {});
+  return (uid && langs[uid]) || 'ja';
+}
+
+function setLang_(uid, lang) {
+  if (!uid) return;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var langs = jsonProp_('LANGS', {});
+    langs[uid] = lang;
+    setJson_('LANGS', langs);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // 管理員指令；回傳 true＝已處理
 function adminCmd_(ev, q) {
   if (!isAdmin_(ev.source && ev.source.userId)) return false;
