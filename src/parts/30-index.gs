@@ -12,14 +12,14 @@ function sheet_() {
 
 function rows_() {
   var sh = sheet_(), n = sh.getLastRow();
-  return n < 2 ? [] : sh.getRange(2, 1, n - 1, 6).getValues();
+  return n < 2 ? [] : sh.getRange(2, 1, n - 1, 10).getValues();
 }
 
 function setup() {
   var props = PropertiesService.getScriptProperties();
   if (!prop_('INDEX_SHEET')) {
     var ss = SpreadsheetApp.create('RayZherBot_索引');
-    ss.getSheets()[0].getRange(1, 1, 1, 6).setValues([['id', '題目', '答案', '分類', 'url', 'last_edited']]);
+    ss.getSheets()[0].getRange(1, 1, 1, 10).setValues([['id', '題目', '答案', '分類', 'url', 'last_edited', '題目_中文', '題目_日文', '答案_中文', '答案_日文']]);
     props.setProperty('INDEX_SHEET', ss.getId());
   }
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -56,14 +56,14 @@ function syncIndex() {
     var r = notion_('databases/' + db + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 });
     (r.results || []).forEach(function (pg) {
       var pr = pg.properties || {};
-      out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time]);
+      out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time, txt_(pr['題目_中文']), txt_(pr['題目_日文']), txt_(pr['答案_中文']).slice(0, 45000), txt_(pr['答案_日文']).slice(0, 45000)]);
     });
     if (!r.has_more) break;
     cur = r.next_cursor;
   }
   var sh = sheet_(), old = sh.getLastRow();
-  if (old > 1) sh.getRange(2, 1, old - 1, 6).clearContent();
-  if (out.length) sh.getRange(2, 1, out.length, 6).setValues(out);
+  if (old > 1) sh.getRange(2, 1, old - 1, 10).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, 10).setValues(out);
   return out.length;
 }
 
