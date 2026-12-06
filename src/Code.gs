@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）
-var SERVER_VER = 'v0.4.1';
+var SERVER_VER = 'v0.4.2';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -49,7 +49,7 @@ function handle_(ev) {
     return reply_(ev.replyToken, [{ type: 'text', text: next === 'zh' ? '已切換成繁體中文。' : '表示言語を日本語に切り替えました。' }]);
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
-  if (q === '選單' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  if (q === '選單' || q === 'メニュー' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
   if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
   if (q === '合併QA執行') {
@@ -92,6 +92,58 @@ var I18N = {
   version_index: {
     zh: '\n索引筆數：',
     ja: '\nインデックス件数：'
+  },
+  no_cat_data: {
+    zh: '目前索引尚無任何分類資料。',
+    ja: '現在インデックスに分類データがありません。'
+  },
+  select_cat_title: {
+    zh: '請選部門／分類：',
+    ja: '部署/カテゴリを選択してください：'
+  },
+  select_cat_sub: {
+    zh: '點選下方分類查看該部門題目',
+    ja: '下のカテゴリをタップしてその部署の質問を表示'
+  },
+  no_cat_matched: {
+    zh: '找不到分類「',
+    ja: 'カテゴリ「'
+  },
+  no_cat_matched_suffix: {
+    zh: '」的題目，請重新輸入「選單」。',
+    ja: '」の質問が見つかりません。「メニュー」と再入力してください。'
+  },
+  no_more_items: {
+    zh: '」沒有更多題目了。',
+    ja: '」のこれ以上の質問はありません。'
+  },
+  next_page: {
+    zh: '下一頁',
+    ja: '次のページ'
+  },
+  no_data: {
+    zh: '目前索引尚無任何資料。',
+    ja: '現在インデックスにデータがありません。'
+  },
+  read_full: {
+    zh: '看全文',
+    ja: '全文を読む'
+  },
+  total_questions_prefix: {
+    zh: '共 ',
+    ja: '計 '
+  },
+  total_questions_suffix: {
+    zh: ' 題・點題目看答案',
+    ja: ' 問・質問をタップして回答を見る'
+  },
+  view_all_prefix: {
+    zh: '看全部 ',
+    ja: 'すべて見る ('
+  },
+  view_all_suffix: {
+    zh: ' 題',
+    ja: '問)'
   }
 };
 
@@ -129,7 +181,7 @@ function catMenuMsg_() {
   var cats = Object.keys(counts).sort(function (a, b) {
     return counts[b] - counts[a];
   }).slice(0, 13);
-  if (!cats.length) return { type: 'text', text: '目前索引尚無任何分類資料。' };
+  if (!cats.length) return { type: 'text', text: t_('no_cat_data') };
 
   var rowBoxes = cats.map(function (c) {
     var n = counts[c];
@@ -190,7 +242,7 @@ function catMenuMsg_() {
 
   return {
     type: 'flex',
-    altText: '請選部門／分類：',
+    altText: t_('select_cat_title'),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -211,14 +263,14 @@ function catMenuMsg_() {
         contents: [
           {
             type: 'text',
-            text: '請選部門／分類：',
+            text: t_('select_cat_title'),
             weight: 'bold',
             size: 'md',
             color: '#111827'
           },
           {
             type: 'text',
-            text: '點選下方分類查看該部門題目',
+            text: t_('select_cat_sub'),
             size: 'xs',
             color: '#6B7280'
           },
@@ -248,11 +300,11 @@ function catListMsg_(cat, page) {
     var c = String(r[3] || '').trim() || '未分類';
     if (c === cat) matched.push({ r: r, i: i });
   });
-  if (!matched.length) return { type: 'text', text: '找不到分類「' + cat + '」的題目，請重新輸入「選單」。' };
+  if (!matched.length) return { type: 'text', text: t_('no_cat_matched') + cat + t_('no_cat_matched_suffix') };
 
   var start = (p - 1) * 10;
   var slice = matched.slice(start, start + 10);
-  if (!slice.length) return { type: 'text', text: '「' + cat + '」沒有更多題目了。' };
+  if (!slice.length) return { type: 'text', text: '「' + cat + '」' + t_('no_more_items') };
 
   var bubbles = slice.map(function (item) {
     return bubble_(item.r, item.i);
@@ -270,9 +322,9 @@ function catListMsg_(cat, page) {
         type: 'action',
         action: {
           type: 'postback',
-          label: '下一頁',
+          label: t_('next_page'),
           data: 'cat=' + cat + '&p=' + (p + 1),
-          displayText: cat + ' 下一頁'
+          displayText: cat + ' ' + t_('next_page')
         }
       }]
     };
@@ -292,14 +344,14 @@ function overviewMsg_(per) {
     (groups[c] = groups[c] || []).push(i);
   });
   var cats = Object.keys(groups).sort(function (a, b) { return groups[b].length - groups[a].length; }).slice(0, 12);
-  if (!cats.length) return { type: 'text', text: '目前索引尚無任何資料。' };
+  if (!cats.length) return { type: 'text', text: t_('no_data') };
 
   var bubbles = cats.map(function (c) {
     var list = groups[c];
     var items = list.slice(0, per).map(function (i, k) {
       return {
         type: 'box', layout: 'horizontal', spacing: 'sm', paddingTop: '6px', paddingBottom: '6px',
-        action: { type: 'postback', label: '看全文', data: 'full=' + i, displayText: '看全文：' + cut_(rows[i][1], 20) },
+        action: { type: 'postback', label: t_('read_full'), data: 'full=' + i, displayText: t_('read_full') + '：' + cut_(rows[i][1], 20) },
         contents: [
           { type: 'text', text: String(k + 1) + '.', size: 'sm', color: '#9CA3AF', flex: 0 },
           { type: 'text', text: cut_(rows[i][1], 40), size: 'sm', color: '#1F2937', wrap: true, flex: 1 }
@@ -308,7 +360,7 @@ function overviewMsg_(per) {
     });
     var body = [
       { type: 'text', text: catIcon_(c) + ' ' + c, weight: 'bold', size: 'lg', color: '#111827', wrap: true },
-      { type: 'text', text: '共 ' + list.length + ' 題・點題目看答案', size: 'xs', color: '#6B7280', margin: 'xs' },
+      { type: 'text', text: t_('total_questions_prefix') + list.length + t_('total_questions_suffix'), size: 'xs', color: '#6B7280', margin: 'xs' },
       { type: 'separator', margin: 'md', color: '#E5E7EB' },
       { type: 'box', layout: 'vertical', margin: 'sm', contents: items }
     ];
@@ -317,12 +369,12 @@ function overviewMsg_(per) {
       b.footer = {
         type: 'box', layout: 'vertical', paddingAll: '8px',
         contents: [{ type: 'button', style: 'link', height: 'sm',
-          action: { type: 'postback', label: '看全部 ' + list.length + ' 題', data: 'cat=' + c, displayText: c } }]
+          action: { type: 'postback', label: t_('view_all_prefix') + list.length + t_('view_all_suffix'), data: 'cat=' + c, displayText: c } }]
       };
     }
     return b;
   });
-  var msg = { type: 'flex', altText: '📋 全部項目總覽（' + rows.length + ' 題）', contents: { type: 'carousel', contents: bubbles } };
+  var msg = { type: 'flex', altText: t_('btn_overview') + '（' + rows.length + t_('total_questions_suffix').split('・')[0] + '）', contents: { type: 'carousel', contents: bubbles } };
   if (per > 4 && encodeURIComponent(JSON.stringify(msg)).replace(/%[0-9A-F]{2}/g, 'x').length > 45000) return overviewMsg_(per - 2);
   return msg;
 }
