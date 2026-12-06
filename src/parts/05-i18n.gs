@@ -27,6 +27,58 @@ var I18N = {
   version_index: {
     zh: '\n索引筆數：',
     ja: '\nインデックス件数：'
+  },
+  no_cat_data: {
+    zh: '目前索引尚無任何分類資料。',
+    ja: '現在インデックスに分類データがありません。'
+  },
+  select_cat_title: {
+    zh: '請選部門／分類：',
+    ja: '部署/カテゴリを選択してください：'
+  },
+  select_cat_sub: {
+    zh: '點選下方分類查看該部門題目',
+    ja: '下のカテゴリをタップしてその部署の質問を表示'
+  },
+  no_cat_matched: {
+    zh: '找不到分類「',
+    ja: 'カテゴリ「'
+  },
+  no_cat_matched_suffix: {
+    zh: '」的題目，請重新輸入「選單」。',
+    ja: '」の質問が見つかりません。「メニュー」と再入力してください。'
+  },
+  no_more_items: {
+    zh: '」沒有更多題目了。',
+    ja: '」のこれ以上の質問はありません。'
+  },
+  next_page: {
+    zh: '下一頁',
+    ja: '次のページ'
+  },
+  no_data: {
+    zh: '目前索引尚無任何資料。',
+    ja: '現在インデックスにデータがありません。'
+  },
+  read_full: {
+    zh: '看全文',
+    ja: '全文を読む'
+  },
+  total_questions_prefix: {
+    zh: '共 ',
+    ja: '計 '
+  },
+  total_questions_suffix: {
+    zh: ' 題・點題目看答案',
+    ja: ' 問・質問をタップして回答を見る'
+  },
+  view_all_prefix: {
+    zh: '看全部 ',
+    ja: 'すべて見る ('
+  },
+  view_all_suffix: {
+    zh: ' 題',
+    ja: '問)'
   }
 };
 

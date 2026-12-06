@@ -27,7 +27,7 @@ function catMenuMsg_() {
   var cats = Object.keys(counts).sort(function (a, b) {
     return counts[b] - counts[a];
   }).slice(0, 13);
-  if (!cats.length) return { type: 'text', text: '目前索引尚無任何分類資料。' };
+  if (!cats.length) return { type: 'text', text: t_('no_cat_data') };
 
   var rowBoxes = cats.map(function (c) {
     var n = counts[c];
@@ -88,7 +88,7 @@ function catMenuMsg_() {
 
   return {
     type: 'flex',
-    altText: '請選部門／分類：',
+    altText: t_('select_cat_title'),
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -109,14 +109,14 @@ function catMenuMsg_() {
         contents: [
           {
             type: 'text',
-            text: '請選部門／分類：',
+            text: t_('select_cat_title'),
             weight: 'bold',
             size: 'md',
             color: '#111827'
           },
           {
             type: 'text',
-            text: '點選下方分類查看該部門題目',
+            text: t_('select_cat_sub'),
             size: 'xs',
             color: '#6B7280'
           },
@@ -146,11 +146,11 @@ function catListMsg_(cat, page) {
     var c = String(r[3] || '').trim() || '未分類';
     if (c === cat) matched.push({ r: r, i: i });
   });
-  if (!matched.length) return { type: 'text', text: '找不到分類「' + cat + '」的題目，請重新輸入「選單」。' };
+  if (!matched.length) return { type: 'text', text: t_('no_cat_matched') + cat + t_('no_cat_matched_suffix') };
 
   var start = (p - 1) * 10;
   var slice = matched.slice(start, start + 10);
-  if (!slice.length) return { type: 'text', text: '「' + cat + '」沒有更多題目了。' };
+  if (!slice.length) return { type: 'text', text: '「' + cat + '」' + t_('no_more_items') };
 
   var bubbles = slice.map(function (item) {
     return bubble_(item.r, item.i);
@@ -168,9 +168,9 @@ function catListMsg_(cat, page) {
         type: 'action',
         action: {
           type: 'postback',
-          label: '下一頁',
+          label: t_('next_page'),
           data: 'cat=' + cat + '&p=' + (p + 1),
-          displayText: cat + ' 下一頁'
+          displayText: cat + ' ' + t_('next_page')
         }
       }]
     };
