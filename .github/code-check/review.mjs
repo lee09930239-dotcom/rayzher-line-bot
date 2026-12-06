@@ -23,7 +23,7 @@ ${cut ? '（diff 太長，只給前段。）' : ''}
 
 ${diff}`;
 
-const models = (process.env.GEMINI_MODELS || 'gemini-flash-latest,gemini-flash-lite-latest,gemini-2.5-flash').split(',');
+const models = (process.env.GEMINI_MODELS || 'gemini-flash-latest,gemini-3.5-flash-lite,gemini-flash-lite-latest').split(',');
 let text = '', used = '', lastErr = '';
 for (const m of models) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {

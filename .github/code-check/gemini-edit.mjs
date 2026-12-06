@@ -16,9 +16,10 @@ const files = execSync('git ls-files', { encoding: 'utf8' }).split('\n')
   .filter(f => f && TEXT.test(f) && !f.startsWith('.github/') && fs.statSync(f).size < 300000);
 
 async function ask(prompt) {
-  const models = (process.env.GEMINI_MODELS || 'gemini-flash-latest,gemini-2.5-flash,gemini-flash-lite-latest').split(',');
+  const models = (process.env.GEMINI_MODELS || 'gemini-flash-latest,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest').split(',');
   const errs = [];
-  for (const m of models) {
+  for (const m of models) for (let tryN = 0; tryN < 2; tryN++) {
+    if (tryN) await new Promise(ok => setTimeout(ok, 20000));   // 503 忙線：等 20 秒再試一次
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
@@ -29,10 +30,14 @@ async function ask(prompt) {
     const t = (c.content?.parts || []).map(p => p.text || '').join('').trim();
     if (r.ok && t && c.finishReason === 'STOP') {
       const body = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-      try { return JSON.parse(body); } catch { errs.push(`${m}: 回傳不是 JSON（長度 ${t.length} 字）`); continue; }
+      try { return JSON.parse(body); } catch {}
+      // 常見壞法：程式裡的 \s、\d 等沒有寫成 \\s → JSON 不合法。把不合法的反斜線補成兩個再試一次
+      try { return JSON.parse(body.replace(/\\([\s\S])/g, (all, ch) => '"\\/bfnrtu'.includes(ch) ? all : '\\\\' + ch)); } catch (x) { errs.push(`${m}: 回傳不是 JSON（長度 ${t.length} 字；${String(x.message).slice(0, 80)}）`); break; }
     }
     const why = c.finishReason === 'MAX_TOKENS' ? '輸出太長被截斷，任務請拆小' : (j?.error?.message || '');
+    if (r.status === 503 && !tryN) continue;
     errs.push(`${m}: HTTP ${r.status} ${c.finishReason || ''} ${why}`.slice(0, 200));
+    break;
   }
   fail('Gemini 沒有可用的回應（' + errs.join('；') + '）。若是任務太大，請把 Issue 拆成一次只改一兩個檔案的小任務。');
 }
