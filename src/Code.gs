@@ -56,9 +56,9 @@ function handle_(ev) {
     var sbKw = sbMatch[1].trim();
     try {
       var sbRows = supaRows_();
-      var sbHits = search_(sbKw, sbRows);
+      var sbHits = search_(sbRows, sbKw);   // search_ 回傳的是列的編號
       if (!sbHits || !sbHits.length) return reply_(ev.replyToken, [{ type: 'text', text: 'Supabase 查無資料' }]);
-      var sbBubbles = sbHits.slice(0, MAX_HITS).map(function (r) { return bubble_(r, sbKw); });
+      var sbBubbles = sbHits.slice(0, MAX_HITS).map(function (i) { var b = bubble_(sbRows[i], i, sbKw); delete b.footer; return b; });   // 拿掉「看全文」鈕：它會去讀 Notion 索引，對不上 Supabase 的列
       return reply_(ev.replyToken, [{
         type: 'flex',
         altText: 'Supabase 搜尋：' + sbKw,
