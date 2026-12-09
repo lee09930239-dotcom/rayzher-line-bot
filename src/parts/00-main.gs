@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.4.7';
+var SERVER_VER = 'v0.4.8';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -50,6 +50,24 @@ function handle_(ev) {
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === 'メニュー' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  var sbMatch = /^試Supabase\s+(.+)$/.exec(q);
+  if (sbMatch) {
+    if (!isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+    var sbKw = sbMatch[1].trim();
+    try {
+      var sbRows = supaRows_();
+      var sbHits = search_(sbKw, sbRows);
+      if (!sbHits || !sbHits.length) return reply_(ev.replyToken, [{ type: 'text', text: 'Supabase 查無資料' }]);
+      var sbBubbles = sbHits.slice(0, MAX_HITS).map(function (r) { return bubble_(r, sbKw); });
+      return reply_(ev.replyToken, [{
+        type: 'flex',
+        altText: 'Supabase 搜尋：' + sbKw,
+        contents: sbBubbles.length === 1 ? sbBubbles[0] : { type: 'carousel', contents: sbBubbles }
+      }]);
+    } catch (err) {
+      return reply_(ev.replyToken, [{ type: 'text', text: '⚠️ ' + (err && err.message || err) }]);
+    }
+  }
   if ((q === '合併QA試跑' || q === '合併QA執行') && !isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
   if (q === '合併QA試跑') return reply_(ev.replyToken, [{ type: 'text', text: mergePlan_().text }]);
   if (q === '合併QA執行') {
