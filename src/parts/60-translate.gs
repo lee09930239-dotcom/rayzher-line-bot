@@ -22,6 +22,7 @@ function toRichText_(text) {
   return { rich_text: chunks };
 }
 
+// 先試 flash，失敗（額度、格式不對、被截斷）就換 flash-lite；每次失敗都寫 log，方便在 GAS「執行作業」看原因
 function callGemini_(prompt, apiKey) {
   var models = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
   for (var i = 0; i < models.length; i++) {
@@ -40,14 +41,13 @@ function callGemini_(prompt, apiKey) {
         muteHttpExceptions: true,
         payload: JSON.stringify(payload)
       });
-      if (res.getResponseCode() === 200) {
-        var json = JSON.parse(res.getContentText());
-        var cand = json.candidates && json.candidates[0];
-        if (!cand || cand.finishReason !== 'STOP') return null;
-        var text = cand.content && cand.content.parts && cand.content.parts[0] && cand.content.parts[0].text;
-        if (!text) return null;
-        return JSON.parse(text);
-      }
+      var code = res.getResponseCode();
+      if (code !== 200) { console.log('Gemini ' + models[i] + ' HTTP ' + code + '：' + res.getContentText().slice(0, 200)); continue; }
+      var json = JSON.parse(res.getContentText());
+      var cand = json.candidates && json.candidates[0];
+      var text = cand && cand.content && cand.content.parts && cand.content.parts[0] && cand.content.parts[0].text;
+      if (!cand || cand.finishReason !== 'STOP' || !text) { console.log('Gemini ' + models[i] + ' 沒有完整回覆：' + (cand && cand.finishReason)); continue; }
+      return JSON.parse(text);
     } catch (e) {
       console.log('Gemini model ' + models[i] + ' 錯誤：' + e);
     }
@@ -55,33 +55,56 @@ function callGemini_(prompt, apiKey) {
   return null;
 }
 
-// 每次最多叫 Gemini 15 次（免費額度）；原文語言看「題目」有沒有假名（答案裡常有日文公司名，不拿來判斷）
+// 補中日翻譯：一次叫 Gemini 翻 8 題（以前一次 1 題、每小時最多 15 題，又一直重試同幾題，後面的題目永遠輪不到）。
+// 原文語言看「題目」有沒有假名（答案裡常有日文公司名，不拿來判斷）。
+// 翻好的同時寫回 Notion 和索引表，切換語言馬上生效，不用等下一次同步。
+var TR_BATCH = 8, TR_MAX_CALLS = 15;
 function fillTranslations() {
   var apiKey = prop_('GEMINI_KEY');
-  if (!apiKey) return;
+  if (!apiKey) { console.log('沒有設定 GEMINI_KEY，跳過自動翻譯'); return 0; }
   ensureLangProps_();
-  var rows = rows_(), calls = 0;
-  for (var i = 0; i < rows.length && calls < 15; i++) {
-    var r = rows[i], id = r[0], q = String(r[1] || ''), a = String(r[2] || '');
-    var t = { qZh: String(r[6] || ''), qJa: String(r[7] || ''), aZh: String(r[8] || ''), aJa: String(r[9] || '') };
-    if (!q && !a) continue;
-    var isJa = /[぀-ヿ]/.test(q || a);
-    var src = isJa ? 'Ja' : 'Zh', dst = isJa ? 'Zh' : 'Ja';
-    var needSrc = !t['q' + src] || (a && !t['a' + src]);
-    var needDst = !t['q' + dst] || (a && !t['a' + dst]);
-    if (!needSrc && !needDst) continue;
-    if (!t['q' + src]) t['q' + src] = q;
-    if (!t['a' + src]) t['a' + src] = a;
-    if (needDst) {
-      calls++;
-      var res = callGemini_((isJa ? '請將以下日文問答翻譯成台灣繁體中文。' : '請將以下中文問答翻譯成自然的商務日文。') +
-        '請只回覆 JSON 格式 {"q":"翻譯後的題目","a":"翻譯後的答案"}（沒有答案就回空字串）。\n題目：' + q + '\n答案：' + a, apiKey);
-      if (!res || !res.q) continue;
-      t['q' + dst] = res.q;
-      t['a' + dst] = res.a || '';
-    }
-    notion_('pages/' + id, { properties: {
+  var sh = sheet_(), rows = rows_(), jobs = { Ja: [], Zh: [] }, saved = 0, calls = 0;
+  function save(job) {
+    var t = job.t;
+    notion_('pages/' + job.id, { properties: {
       '題目_中文': toRichText_(t.qZh), '題目_日文': toRichText_(t.qJa),
       '答案_中文': toRichText_(t.aZh), '答案_日文': toRichText_(t.aJa) } }, 'patch');
+    sh.getRange(job.row + 2, 7, 1, 4).setValues([[t.qZh, t.qJa, t.aZh.slice(0, 45000), t.aJa.slice(0, 45000)]]);
+    saved++;
   }
+  rows.forEach(function (r, idx) {
+    var q = String(r[1] || ''), a = String(r[2] || '');
+    if (!q && !a) return;
+    var t = { qZh: String(r[6] || ''), qJa: String(r[7] || ''), aZh: String(r[8] || ''), aJa: String(r[9] || '') };
+    var src = /[぀-ヿ]/.test(q || a) ? 'Ja' : 'Zh', dst = src === 'Ja' ? 'Zh' : 'Ja';
+    var needSrc = !t['q' + src] || (a && !t['a' + src]);
+    var needDst = !t['q' + dst] || (a && !t['a' + dst]);
+    if (!needSrc && !needDst) return;
+    if (!t['q' + src]) t['q' + src] = q;
+    if (!t['a' + src]) t['a' + src] = a;
+    var job = { id: r[0], row: idx, t: t, q: q, a: a, dst: dst };
+    if (needDst) jobs[src].push(job);
+    else { try { save(job); } catch (e) { console.log('寫入失敗 ' + job.id + '：' + e); } }
+  });
+  ['Ja', 'Zh'].forEach(function (src) {
+    var list = jobs[src];
+    for (var k = 0; k < list.length && calls < TR_MAX_CALLS; k += TR_BATCH) {
+      var batch = list.slice(k, k + TR_BATCH);
+      if (calls++) Utilities.sleep(4500);   // 免費額度每分鐘約 10～15 次，放慢一點
+      var res = callGemini_((src === 'Ja' ? '請將以下日文問答翻譯成台灣繁體中文。' : '請將以下中文問答翻譯成自然的商務日文。') +
+        '公司名、人名、型號、數字照原文。請只回覆 JSON：{"items":[{"i":編號,"q":"翻譯後的題目","a":"翻譯後的答案"}]}（沒有答案就回空字串），每一題都要回。\n' +
+        JSON.stringify(batch.map(function (j, n) { return { i: n, q: j.q, a: j.a }; })), apiKey);
+      var items = (res && res.items) || [];
+      if (!items.length) { console.log('這批翻譯失敗，下次再試（' + batch.length + ' 題）'); continue; }
+      items.forEach(function (it) {
+        var job = batch[it && it.i];
+        if (!job || !it.q) return;
+        job.t['q' + job.dst] = String(it.q);
+        job.t['a' + job.dst] = String(it.a || '');
+        try { save(job); } catch (e) { console.log('寫入失敗 ' + job.id + '：' + e); }
+      });
+    }
+  });
+  console.log('自動翻譯：寫入 ' + saved + ' 題，呼叫 Gemini ' + calls + ' 次');
+  return saved;
 }
