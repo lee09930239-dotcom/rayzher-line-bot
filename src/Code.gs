@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.4.9';
+var SERVER_VER = 'v0.4.10';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var LANG_ = 'ja';
 var MAX_HITS = 10;
@@ -635,7 +635,8 @@ function addButtons_(messages) {
   var last = messages[messages.length - 1];
   if (!last) return messages;
   var items = [
-    { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
+    // 語言鈕直接寫要切去哪個語言（以前「中／日」來回切，看不出現在是哪個）
+    { type: 'action', action: { type: 'message', label: LANG_ === 'zh' ? '🌐 日本語' : '🌐 切換中文', text: LANG_ === 'zh' ? '日本語' : '中文' } },
     { type: 'action', action: { type: 'message', label: t_('btn_overview'), text: '總覽' } }
   ].concat((last.quickReply && last.quickReply.items) || []);
   try {

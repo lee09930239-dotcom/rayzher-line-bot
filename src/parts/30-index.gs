@@ -75,7 +75,8 @@ function addButtons_(messages) {
   var last = messages[messages.length - 1];
   if (!last) return messages;
   var items = [
-    { type: 'action', action: { type: 'message', label: '🌐 中／日', text: '🌐 中／日' } },
+    // 語言鈕直接寫要切去哪個語言（以前「中／日」來回切，看不出現在是哪個）
+    { type: 'action', action: { type: 'message', label: LANG_ === 'zh' ? '🌐 日本語' : '🌐 切換中文', text: LANG_ === 'zh' ? '日本語' : '中文' } },
     { type: 'action', action: { type: 'message', label: t_('btn_overview'), text: '總覽' } }
   ].concat((last.quickReply && last.quickReply.items) || []);
   try {
