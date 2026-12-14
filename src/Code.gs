@@ -1357,9 +1357,26 @@ function kbPushReview_() {
   ];
 
   admins.forEach(function (uid) {
-    try { push_(uid, msgs); } catch (e) { console.log('推播審核給管理員失敗 ' + uid + '：' + e); }
+    try { pushMsgs_(uid, msgs); } catch (e) { console.log('推播審核給管理員失敗 ' + uid + '：' + e); }
   });
   return pages.length;
+}
+
+function pushMsgs_(to, messages) {
+  var token = prop_('LINE_TOKEN');
+  var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'post',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + token
+    },
+    payload: JSON.stringify({ to: to, messages: messages }),
+    muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  if (code !== 200) {
+    console.log('pushMsgs_ 失敗 ' + code + '：' + res.getContentText().slice(0, 300));
+  }
 }
 
 /* ---------- 一次性：営業QA 複製進問卷資料庫（原 DB 不動） ---------- */
