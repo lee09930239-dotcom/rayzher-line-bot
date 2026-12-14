@@ -3,8 +3,9 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.4.10';
+var SERVER_VER = 'v0.5.0';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
+var KB_SOURCES = ['33e24562-e1da-45e9-a1d4-c99c3431f70a', '82fd0283-0bfa-4f34-ab82-e2c5056b6e51'];
 var LANG_ = 'ja';
 var MAX_HITS = 10;
 
@@ -37,6 +38,27 @@ function handle_(ev) {
     if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]), m[2] ? decodeURIComponent(m[2]) : '')]);
     var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
     if (cm) return reply_(ev.replyToken, [catListMsg_(cm[1], Number(cm[2] || 1))]);
+    var kbm = /^kb(ok|no)=([a-zA-Z0-9-]+)$/.exec(data);
+    if (kbm) {
+      if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+      var act = kbm[1];
+      var pgId = kbm[2];
+      try {
+        var pg = notion_('pages/' + pgId, null, 'get');
+        if (!pg || pg.archived) return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+        var st = pg.properties && pg.properties['狀態'] && pg.properties['狀態'].select;
+        if (!st || st.name !== 'AI待審') return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+        if (act === 'ok') {
+          notion_('pages/' + pgId, { properties: { '狀態': { select: null } } }, 'patch');
+          return reply_(ev.replyToken, [{ type: 'text', text: '✅ 已採用，1 小時內同事就搜得到' }]);
+        } else {
+          notion_('pages/' + pgId, { archived: true }, 'patch');
+          return reply_(ev.replyToken, [{ type: 'text', text: '🗑 已刪除' }]);
+        }
+      } catch (err) {
+        return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+      }
+    }
     return;
   }
   if (!q) return;
@@ -50,6 +72,12 @@ function handle_(ev) {
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === 'メニュー' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  if (q === 'AI待審') {
+    if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+    var count = kbPushReview_();
+    if (!count) return reply_(ev.replyToken, [{ type: 'text', text: '目前沒有「AI待審」的候選題目。' }]);
+    return reply_(ev.replyToken, [{ type: 'text', text: '已推送 ' + count + ' 題「AI待審」問答至管理員 LINE。' }]);
+  }
   var sbMatch = /^試Supabase\s+(.+)$/.exec(q);
   if (sbMatch) {
     if (!isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
@@ -616,6 +644,7 @@ function syncIndex() {
     var r = notion_('databases/' + db + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 });
     (r.results || []).forEach(function (pg) {
       var pr = pg.properties || {};
+      if (txt_(pr['狀態']) === 'AI待審') return;
       out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time, txt_(pr['題目_中文']), txt_(pr['題目_日文']), txt_(pr['答案_中文']).slice(0, 45000), txt_(pr['答案_日文']).slice(0, 45000)]);
     });
     if (!r.has_more) break;
@@ -625,6 +654,7 @@ function syncIndex() {
   if (old > 1) sh.getRange(2, 1, old - 1, 10).clearContent();
   if (out.length) sh.getRange(2, 1, out.length, 10).setValues(out);
   try { fillTranslations(); } catch (e) { console.log('翻譯失敗：' + e); }
+  try { monthlyKbMaybe_(); } catch (e) { console.log('每月補資料失敗：' + e); }
   return out.length;
 }
 
@@ -1051,6 +1081,285 @@ function supaRows_() {
       ''
     ];
   });
+}
+
+/* ---------- 每月自動擷取 QA 候選 ---------- */
+function monthlyKbMaybe_() {
+  var props = PropertiesService.getScriptProperties();
+  var now = new Date();
+  var thisMonth = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM');
+  if (props.getProperty('KB_MONTH_DONE') === thisMonth) return;
+
+  var kbDay = Number(prop_('KB_DAY', '1')) || 1;
+  var todayDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'd'));
+  if (todayDay < kbDay) return;
+
+  var geminiKey = prop_('GEMINI_KEY');
+  if (!geminiKey) {
+    console.log('未設定 GEMINI_KEY，略過每月 QA 候選擷取');
+    return;
+  }
+
+  var startTime = Date.now();
+  var sourceIds = (prop_('KB_SOURCES') || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  if (!sourceIds.length) sourceIds = KB_SOURCES.slice();
+
+  var sinceIso = new Date(Date.now() - 31 * 86400000).toISOString();
+  var allPages = [];
+  sourceIds.forEach(function (srcId) {
+    try {
+      var res = notion_('data_sources/' + srcId + '/query', {
+        filter: { timestamp: 'last_edited_time', last_edited_time: { on_or_after: sinceIso } },
+        page_size: 30
+      }, 'post', '2025-09-03');
+      (res.results || []).forEach(function (pg) {
+        allPages.push({
+          id: pg.id,
+          url: pg.url || ('https://www.notion.so/' + pg.id.replace(/-/g, '')),
+          title: extractPageTitle_(pg)
+        });
+      });
+    } catch (err) {
+      console.log('讀取資料來源失敗 ' + srcId + '：' + err);
+    }
+  });
+
+  if (!allPages.length) {
+    props.setProperty('KB_MONTH_DONE', thisMonth);
+    props.deleteProperty('KB_CURSOR');
+    props.deleteProperty('KB_CALL_COUNT');
+    props.deleteProperty('KB_WRITTEN_COUNT');
+    return;
+  }
+
+  var cursor = Number(props.getProperty('KB_CURSOR') || '0');
+  var callCount = Number(props.getProperty('KB_CALL_COUNT') || '0');
+  var writtenCount = Number(props.getProperty('KB_WRITTEN_COUNT') || '0');
+
+  var existingQs = rows_().map(function (r) { return String(r[1] || '').trim(); }).filter(Boolean);
+
+  while (cursor < allPages.length && callCount < 6 && writtenCount < 10) {
+    if (Date.now() - startTime > 240000) {
+      props.setProperty('KB_CURSOR', String(cursor));
+      props.setProperty('KB_CALL_COUNT', String(callCount));
+      props.setProperty('KB_WRITTEN_COUNT', String(writtenCount));
+      return;
+    }
+
+    var batch = allPages.slice(cursor, cursor + 5);
+    var batchTexts = [];
+    batch.forEach(function (pg) {
+      var txt = fetchPageBody_(pg.id);
+      if (txt && txt.length > 20) {
+        batchTexts.push('【來源標題：' + (pg.title || '無標題') + '】（URL: ' + pg.url + '）\n' + txt);
+      }
+    });
+
+    if (batchTexts.length) {
+      var prompt = '你是一位知識庫整理助手。請從以下內部文件內容中，挑選出「以後同事或客戶問卷會再問到、而且答案不會因案件而變」的知識（公司規定、流程、資格、設備規格、聯絡窗口的部門）。\n' +
+        '嚴格禁止包含：案件進度、金額、客戶個人姓名、電話、email。\n' +
+        '請直接輸出 JSON 陣列，格式如下，若無符合內容請回傳空陣列 []，每次最多 5 題：\n' +
+        '[{"q":"題目","a":"標準答案（繁體中文，最後一行寫『同義詞：…』）","cat":"分類","src":"來源頁標題"}]\n\n' +
+        '文件內容：\n' + batchTexts.join('\n\n---\n\n');
+
+      try {
+        var items = callGemini_(prompt, geminiKey);
+        callCount++;
+        if (Array.isArray(items)) {
+          for (var i = 0; i < items.length && writtenCount < 10; i++) {
+            var it = items[i];
+            if (!it || !it.q || !it.a) continue;
+            if (isKbDup_(it.q, existingQs)) continue;
+
+            var matchedPg = null;
+            for (var k = 0; k < batch.length; k++) {
+              if (batch[k].title === it.src) { matchedPg = batch[k]; break; }
+            }
+            if (!matchedPg) matchedPg = batch[0];
+
+            writeKbCandidate_(it, matchedPg);
+            existingQs.push(it.q);
+            writtenCount++;
+          }
+        }
+      } catch (ge) {
+        console.log('Gemini 擷取 QA 失敗：' + ge);
+        callCount++;
+      }
+    }
+
+    cursor += batch.length;
+    props.setProperty('KB_CURSOR', String(cursor));
+    props.setProperty('KB_CALL_COUNT', String(callCount));
+    props.setProperty('KB_WRITTEN_COUNT', String(writtenCount));
+
+    if (cursor < allPages.length && callCount < 6 && writtenCount < 10) {
+      Utilities.sleep(13000);
+    }
+  }
+
+  if (cursor >= allPages.length || callCount >= 6 || writtenCount >= 10) {
+    props.setProperty('KB_MONTH_DONE', thisMonth);
+    props.deleteProperty('KB_CURSOR');
+    props.deleteProperty('KB_CALL_COUNT');
+    props.deleteProperty('KB_WRITTEN_COUNT');
+    try { kbPushReview_(); } catch (pe) { console.log('kbPushReview_ 失敗：' + pe); }
+  }
+}
+
+function extractPageTitle_(pg) {
+  var pr = pg && pg.properties || {};
+  for (var k in pr) {
+    if (pr[k] && pr[k].type === 'title') {
+      return (pr[k].title || []).map(function (x) { return x.plain_text; }).join('').trim();
+    }
+  }
+  return '';
+}
+
+function fetchPageBody_(pageId) {
+  var blocks = [];
+  try {
+    var r = notion_('blocks/' + pageId + '/children?page_size=100', null, 'get');
+    blocks = r.results || [];
+  } catch (e) {
+    return '';
+  }
+  var texts = [];
+  blocks.forEach(function (b) {
+    var t = blockText_(b);
+    if (t) texts.push(t);
+    if (b.type === 'toggle' && b.has_children) {
+      try {
+        var cr = notion_('blocks/' + b.id + '/children?page_size=100', null, 'get');
+        (cr.results || []).forEach(function (cb) {
+          var ct = blockText_(cb);
+          if (ct) texts.push(ct);
+        });
+      } catch (x) {}
+    }
+  });
+  return texts.join('\n').slice(0, 4000);
+}
+
+function blockText_(b) {
+  var allowed = ['paragraph', 'bulleted_list_item', 'numbered_list_item', 'heading_1', 'heading_2', 'heading_3', 'toggle'];
+  if (!b || allowed.indexOf(b.type) === -1) return '';
+  var obj = b[b.type];
+  if (!obj || !obj.rich_text) return '';
+  return obj.rich_text.map(function (x) { return x.plain_text; }).join('').trim();
+}
+
+function normQ_(s) {
+  return String(s || '').toLowerCase().replace(/[^0-9a-zA-Z\u4e00-\u9fff\u3040-\u30ff]/g, '');
+}
+
+function isKbDup_(q, list) {
+  var nq = normQ_(q);
+  if (!nq) return true;
+  for (var i = 0; i < list.length; i++) {
+    var eq = normQ_(list[i]);
+    if (!eq) continue;
+    if (nq === eq || nq.indexOf(eq) !== -1 || eq.indexOf(nq) !== -1) return true;
+  }
+  return false;
+}
+
+function writeKbCandidate_(it, pg) {
+  var db = prop_('NOTION_DB', DEFAULT_DB);
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var srcText = 'AI每月整理｜' + (pg.title || it.src || '未命名') + '｜' + (pg.url || '');
+  var body = {
+    parent: { database_id: db },
+    properties: {
+      '題目': { title: [{ text: { content: it.q } }] },
+      '標準答案': { rich_text: [{ text: { content: it.a } }] },
+      '分類': { select: { name: it.cat || '其他' } },
+      '狀態': { select: { name: 'AI待審' } },
+      '來源檔案': { rich_text: [{ text: { content: srcText } }] },
+      '最終更新': { date: { start: today } },
+      '社外秘': { checkbox: true }
+    }
+  };
+  notion_('pages', body, 'post');
+}
+
+function kbPushReview_() {
+  var admins = typeof admins_ === 'function' ? admins_() : [];
+  if (!admins.length) return 0;
+  var db = prop_('NOTION_DB', DEFAULT_DB);
+  var res;
+  try {
+    res = notion_('databases/' + db + '/query', {
+      filter: { property: '狀態', select: { equals: 'AI待審' } },
+      page_size: 10
+    }, 'post');
+  } catch (e) {
+    console.log('查詢 AI待審 候選失敗：' + e);
+    return 0;
+  }
+  var pages = (res && res.results) || [];
+  if (!pages.length) return 0;
+
+  var bubbles = pages.map(function (pg) {
+    var title = extractPageTitle_(pg) || '未命名題目';
+    var ans = '';
+    if (pg.properties && pg.properties['標準答案'] && pg.properties['標準答案'].rich_text) {
+      ans = pg.properties['標準答案'].rich_text.map(function (x) { return x.plain_text; }).join('');
+    }
+    ans = (ans || '（無答案）').slice(0, 300);
+    var src = '';
+    if (pg.properties && pg.properties['來源檔案'] && pg.properties['來源檔案'].rich_text) {
+      src = pg.properties['來源檔案'].rich_text.map(function (x) { return x.plain_text; }).join('');
+    }
+    src = src.slice(0, 100);
+
+    var contents = [
+      { type: 'text', text: title, weight: 'bold', size: 'md', wrap: true },
+      { type: 'text', text: ans, size: 'sm', color: '#555555', wrap: true }
+    ];
+    if (src) contents.push({ type: 'text', text: '來源：' + src, size: 'xs', color: '#888888', wrap: true });
+
+    return {
+      type: 'bubble',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'md',
+        contents: contents
+      },
+      footer: {
+        type: 'box',
+        layout: 'horizontal',
+        spacing: 'sm',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            height: 'sm',
+            color: '#1DB446',
+            action: { type: 'postback', label: '✅ 採用', data: 'kbok=' + pg.id }
+          },
+          {
+            type: 'button',
+            style: 'secondary',
+            height: 'sm',
+            action: { type: 'postback', label: '❌ 不要', data: 'kbno=' + pg.id }
+          }
+        ]
+      }
+    };
+  });
+
+  var msgs = [
+    { type: 'text', text: '📥 本月 AI 整理了 ' + pages.length + ' 題新問答，請按採用或不要' },
+    { type: 'flex', altText: 'AI待審問答（' + pages.length + '題）', contents: { type: 'carousel', contents: bubbles } }
+  ];
+
+  admins.forEach(function (uid) {
+    try { push_(uid, msgs); } catch (e) { console.log('推播審核給管理員失敗 ' + uid + '：' + e); }
+  });
+  return pages.length;
 }
 
 /* ---------- 一次性：営業QA 複製進問卷資料庫（原 DB 不動） ---------- */
