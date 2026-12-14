@@ -3,8 +3,9 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.4.10';
+var SERVER_VER = 'v0.5.0';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
+var KB_SOURCES = ['33e24562-e1da-45e9-a1d4-c99c3431f70a', '82fd0283-0bfa-4f34-ab82-e2c5056b6e51'];
 var LANG_ = 'ja';
 var MAX_HITS = 10;
 
@@ -37,6 +38,27 @@ function handle_(ev) {
     if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]), m[2] ? decodeURIComponent(m[2]) : '')]);
     var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
     if (cm) return reply_(ev.replyToken, [catListMsg_(cm[1], Number(cm[2] || 1))]);
+    var kbm = /^kb(ok|no)=([a-zA-Z0-9-]+)$/.exec(data);
+    if (kbm) {
+      if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+      var act = kbm[1];
+      var pgId = kbm[2];
+      try {
+        var pg = notion_('pages/' + pgId, null, 'get');
+        if (!pg || pg.archived) return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+        var st = pg.properties && pg.properties['狀態'] && pg.properties['狀態'].select;
+        if (!st || st.name !== 'AI待審') return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+        if (act === 'ok') {
+          notion_('pages/' + pgId, { properties: { '狀態': { select: null } } }, 'patch');
+          return reply_(ev.replyToken, [{ type: 'text', text: '✅ 已採用，1 小時內同事就搜得到' }]);
+        } else {
+          notion_('pages/' + pgId, { archived: true }, 'patch');
+          return reply_(ev.replyToken, [{ type: 'text', text: '🗑 已刪除' }]);
+        }
+      } catch (err) {
+        return reply_(ev.replyToken, [{ type: 'text', text: '這題已經處理過了' }]);
+      }
+    }
     return;
   }
   if (!q) return;
@@ -50,6 +72,12 @@ function handle_(ev) {
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
   if (q === '選單' || q === 'メニュー' || q === '?' || q === '？') return reply_(ev.replyToken, [catMenuMsg_()]);
+  if (q === 'AI待審') {
+    if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+    var count = kbPushReview_();
+    if (!count) return reply_(ev.replyToken, [{ type: 'text', text: '目前沒有「AI待審」的候選題目。' }]);
+    return reply_(ev.replyToken, [{ type: 'text', text: '已推送 ' + count + ' 題「AI待審」問答至管理員 LINE。' }]);
+  }
   var sbMatch = /^試Supabase\s+(.+)$/.exec(q);
   if (sbMatch) {
     if (!isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);

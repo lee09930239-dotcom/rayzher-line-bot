@@ -56,6 +56,7 @@ function syncIndex() {
     var r = notion_('databases/' + db + '/query', cur ? { page_size: 100, start_cursor: cur } : { page_size: 100 });
     (r.results || []).forEach(function (pg) {
       var pr = pg.properties || {};
+      if (txt_(pr['狀態']) === 'AI待審') return;
       out.push([pg.id, txt_(pr['題目']), txt_(pr['標準答案']).slice(0, 45000), txt_(pr['分類']), pg.url, pg.last_edited_time, txt_(pr['題目_中文']), txt_(pr['題目_日文']), txt_(pr['答案_中文']).slice(0, 45000), txt_(pr['答案_日文']).slice(0, 45000)]);
     });
     if (!r.has_more) break;
@@ -65,6 +66,7 @@ function syncIndex() {
   if (old > 1) sh.getRange(2, 1, old - 1, 10).clearContent();
   if (out.length) sh.getRange(2, 1, out.length, 10).setValues(out);
   try { fillTranslations(); } catch (e) { console.log('翻譯失敗：' + e); }
+  try { monthlyKbMaybe_(); } catch (e) { console.log('每月補資料失敗：' + e); }
   return out.length;
 }
 
