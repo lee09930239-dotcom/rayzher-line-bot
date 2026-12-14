@@ -1053,6 +1053,33 @@ function supaRows_() {
   });
 }
 
+function kbPushReview_() {
+  pushMsgs_(uid, msgs);
+}
+
+function pushMsgs_(to, messages) {
+  var token = PropertiesService.getScriptProperties().getProperty('LINE_TOKEN');
+  var url = 'https://api.line.me/v2/bot/message/push';
+  var payload = {
+    to: to,
+    messages: messages
+  };
+  var options = {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {
+      Authorization: 'Bearer ' + token
+    },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+  var res = UrlFetchApp.fetch(url, options);
+  var code = res.getResponseCode();
+  if (code !== 200) {
+    console.log(code, res.getContentText().slice(0, 300));
+  }
+}
+
 /* ---------- 一次性：営業QA 複製進問卷資料庫（原 DB 不動） ---------- */
 // LINE 打「合併QA試跑」看清單、「合併QA執行」正式搬。題目完全相同的會跳過，所以重跑也安全。
 var QA_DS = 'c2e766a0-29c3-410f-8b55-1f38e9c253ef';
