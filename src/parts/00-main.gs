@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.5.0';
+var SERVER_VER = 'v0.5.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var KB_SOURCES = ['33e24562-e1da-45e9-a1d4-c99c3431f70a', '82fd0283-0bfa-4f34-ab82-e2c5056b6e51'];
 var LANG_ = 'ja';
@@ -34,6 +34,7 @@ function handle_(ev) {
   if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: t_('welcome') }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
+    if (typeof handleQuizPostback_ === 'function' && handleQuizPostback_(ev)) return;
     var m = /^full=(\d+)(?:&q=(.*))?$/.exec(data);
     if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]), m[2] ? decodeURIComponent(m[2]) : '')]);
     var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
@@ -62,6 +63,7 @@ function handle_(ev) {
     return;
   }
   if (!q) return;
+  if (typeof handleQuizCmd_ === 'function' && handleQuizCmd_(ev, q)) return;
   if (adminCmd_(ev, q)) return;
   if (q === '日本語') { setLang_(ev.source.userId, 'ja'); return reply_(ev.replyToken, [{ type: 'text', text: '表示言語を日本語に切り替えました。' }]); }
   if (q === '中文') { setLang_(ev.source.userId, 'zh'); return reply_(ev.replyToken, [{ type: 'text', text: '已切換成繁體中文。' }]); }
