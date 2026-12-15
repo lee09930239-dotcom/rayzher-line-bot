@@ -1543,7 +1543,7 @@ function push_(to, text) {
 }
 
 /**
- * RayZher 每日測驗模組（管材學習）v1.0.1
+ * RayZher 每日測驗模組（管材學習）v1.0.2
  */
 
 function quizHash_(str) {
@@ -1582,8 +1582,9 @@ function getQuizBank_() {
     var q = String(r[1] || '').trim();
     var a = String(r[2] || '').trim();
     var note = r.length > 3 ? String(r[3] || '').trim() : '';
+    var explain = r.length > 4 ? String(r[4] || '').trim() : '';
     if (q && a) {
-      bank.push({ id: quizHash_(q), cat: cat, q: q, a: a, note: note });
+      bank.push({ id: quizHash_(q), cat: cat, q: q, a: a, note: note, explain: explain });
     }
   }
   return bank;
@@ -1717,6 +1718,9 @@ function makeQuizAnswerMsg_(quiz) {
     { type: 'separator' },
     { type: 'text', text: quiz.a, wrap: true, size: 'md', weight: 'bold', color: '#111827' }
   ];
+  if (quiz.explain) {
+    bodyContents.push({ type: 'text', text: '📖 ' + quiz.explain, wrap: true, size: 'md', color: '#111827' });
+  }
   if (quiz.note) {
     bodyContents.push({ type: 'text', text: quiz.note, wrap: true, size: 'xs', color: '#6B7280' });
   }
