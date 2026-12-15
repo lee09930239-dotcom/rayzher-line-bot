@@ -81,6 +81,22 @@ function handle_(ev) {
     if (!count) return reply_(ev.replyToken, [{ type: 'text', text: '目前沒有「AI待審」的候選題目。' }]);
     return reply_(ev.replyToken, [{ type: 'text', text: '已推送 ' + count + ' 題「AI待審」問答至管理員 LINE。' }]);
   }
+  if (q === '補資料') {
+    if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+    reply_(ev.replyToken, [{ type: 'text', text: '開始補資料，約需 1～5 分鐘' }]);
+    var kbStats = kbRunNow_();
+    var report = [
+      '📊 補資料執行結果：',
+      '• 掃描頁數：' + kbStats.sourcePages + ' 頁（議事錄 ' + (kbStats.sourceDetails['議事錄'] || 0) + '、工作進度 ' + (kbStats.sourceDetails['工作進度'] || 0) + '）',
+      '• Gemini 呼叫次數：' + kbStats.callCount + ' 次（成功 ' + kbStats.geminiSuccess + '、失敗 ' + kbStats.geminiFail + '）',
+      '• 失敗代碼：' + (kbStats.geminiErrors.length ? kbStats.geminiErrors.join(', ') : '無'),
+      '• 候選題數：' + kbStats.candidateCount + ' 題（重複略過 ' + kbStats.dupCount + ' 題）',
+      '• 寫入待審：' + kbStats.writtenCount + ' 題',
+      '• 提早結束原因：' + (kbStats.stoppedEarly || '無（正常結束）')
+    ].join('\n');
+    pushMsgs_(ev.source.userId, [{ type: 'text', text: report }]);
+    return;
+  }
   var sbMatch = /^試Supabase\s+(.+)$/.exec(q);
   if (sbMatch) {
     if (!isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
