@@ -63,11 +63,12 @@ function handle_(ev) {
   }
   if (!q) return;
   if (adminCmd_(ev, q)) return;
-  if (q === '日本語') { setLang_(ev.source.userId, 'ja'); return reply_(ev.replyToken, [{ type: 'text', text: '表示言語を日本語に切り替えました。' }]); }
-  if (q === '中文') { setLang_(ev.source.userId, 'zh'); return reply_(ev.replyToken, [{ type: 'text', text: '已切換成繁體中文。' }]); }
+  if (q === '日本語') { setLang_(ev.source.userId, 'ja'); LANG_ = 'ja'; return reply_(ev.replyToken, [{ type: 'text', text: '表示言語を日本語に切り替えました。' }]); }
+  if (q === '中文') { setLang_(ev.source.userId, 'zh'); LANG_ = 'zh'; return reply_(ev.replyToken, [{ type: 'text', text: '已切換成繁體中文。' }]); }
   if (q === '🌐 中／日') {
     var next = getLang_(ev.source.userId) === 'zh' ? 'ja' : 'zh';
     setLang_(ev.source.userId, next);
+    LANG_ = next;
     return reply_(ev.replyToken, [{ type: 'text', text: next === 'zh' ? '已切換成繁體中文。' : '表示言語を日本語に切り替えました。' }]);
   }
   if (/^(📋\s*)?(總覽|全部|全部項目|一覧)$/.test(q)) return reply_(ev.replyToken, [overviewMsg_()]);
