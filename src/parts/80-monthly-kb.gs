@@ -1,18 +1,27 @@
 /* ---------- 每月自動擷取 QA 候選 ---------- */
-function monthlyKbMaybe_() {
+function kbRunNow_() {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('KB_MONTH_DONE');
+  props.deleteProperty('KB_CURSOR');
+  props.deleteProperty('KB_CALL_COUNT');
+  props.deleteProperty('KB_WRITTEN_COUNT');
+  return monthlyKbMaybe_(true);
+}
+
+function monthlyKbMaybe_(force) {
   var props = PropertiesService.getScriptProperties();
   var now = new Date();
   var thisMonth = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM');
-  if (props.getProperty('KB_MONTH_DONE') === thisMonth) return;
+  if (!force && props.getProperty('KB_MONTH_DONE') === thisMonth) return;
 
   var kbDay = Number(prop_('KB_DAY', '1')) || 1;
   var todayDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'd'));
-  if (todayDay < kbDay) return;
+  if (!force && todayDay < kbDay) return;
 
   var geminiKey = prop_('GEMINI_KEY');
   if (!geminiKey) {
     console.log('未設定 GEMINI_KEY，略過每月 QA 候選擷取');
-    return;
+    return { error: '未設定 GEMINI_KEY', sourcePages: 0, callCount: 0, writtenCount: 0 };
   }
 
   var startTime = Date.now();
@@ -44,7 +53,7 @@ function monthlyKbMaybe_() {
     props.deleteProperty('KB_CURSOR');
     props.deleteProperty('KB_CALL_COUNT');
     props.deleteProperty('KB_WRITTEN_COUNT');
-    return;
+    return { sourcePages: 0, callCount: 0, writtenCount: 0, done: true };
   }
 
   var cursor = Number(props.getProperty('KB_CURSOR') || '0');
@@ -58,7 +67,7 @@ function monthlyKbMaybe_() {
       props.setProperty('KB_CURSOR', String(cursor));
       props.setProperty('KB_CALL_COUNT', String(callCount));
       props.setProperty('KB_WRITTEN_COUNT', String(writtenCount));
-      return;
+      return { sourcePages: allPages.length, cursor: cursor, callCount: callCount, writtenCount: writtenCount, done: false };
     }
 
     var batch = allPages.slice(cursor, cursor + 5);
@@ -77,29 +86,66 @@ function monthlyKbMaybe_() {
         '[{"q":"題目","a":"標準答案（繁體中文，最後一行寫『同義詞：…』）","cat":"分類","src":"來源頁標題"}]\n\n' +
         '文件內容：\n' + batchTexts.join('\n\n---\n\n');
 
-      try {
-        var items = callGemini_(prompt, geminiKey);
-        callCount++;
-        if (Array.isArray(items)) {
-          for (var i = 0; i < items.length && writtenCount < 10; i++) {
-            var it = items[i];
-            if (!it || !it.q || !it.a) continue;
-            if (isKbDup_(it.q, existingQs)) continue;
-
-            var matchedPg = null;
-            for (var k = 0; k < batch.length; k++) {
-              if (batch[k].title === it.src) { matchedPg = batch[k]; break; }
+      var items = null;
+      var models = ['gemini-2.5-flash', 'gemini-flash-lite-latest'];
+      for (var mi = 0; mi < models.length; mi++) {
+        var mName = models[mi];
+        var success = false;
+        for (var attempt = 1; attempt <= 2; attempt++) {
+          try {
+            callCount++;
+            var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + mName + ':generateContent?key=' + geminiKey;
+            var payload = { contents: [{ parts: [{ text: prompt }] }] };
+            var options = {
+              method: 'post',
+              contentType: 'application/json',
+              payload: JSON.stringify(payload),
+              muteHttpExceptions: true
+            };
+            var resp = UrlFetchApp.fetch(url, options);
+            var rCode = resp.getResponseCode();
+            if (rCode === 200) {
+              var j = JSON.parse(resp.getContentText());
+              var txt = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+              var rawStr = txt.map(function (p) { return p.text || ''; }).join('').trim();
+              rawStr = rawStr.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '');
+              items = JSON.parse(rawStr);
+              success = true;
+              break;
+            } else if ((rCode === 503 || rCode === 429) && attempt === 1) {
+              console.log('Gemini ' + mName + ' 回傳 ' + rCode + '，20秒後重試');
+              Utilities.sleep(20000);
+            } else {
+              console.log('Gemini ' + mName + ' 失敗，HTTP ' + rCode);
+              break;
             }
-            if (!matchedPg) matchedPg = batch[0];
-
-            writeKbCandidate_(it, matchedPg);
-            existingQs.push(it.q);
-            writtenCount++;
+          } catch (ge) {
+            console.log('Gemini 呼叫例外 (' + mName + ')：' + ge);
+            if (attempt === 1) {
+              Utilities.sleep(20000);
+            } else {
+              break;
+            }
           }
         }
-      } catch (ge) {
-        console.log('Gemini 擷取 QA 失敗：' + ge);
-        callCount++;
+        if (success) break;
+      }
+      if (Array.isArray(items)) {
+        for (var i = 0; i < items.length && writtenCount < 10; i++) {
+          var it = items[i];
+          if (!it || !it.q || !it.a) continue;
+          if (isKbDup_(it.q, existingQs)) continue;
+
+          var matchedPg = null;
+          for (var k = 0; k < batch.length; k++) {
+            if (batch[k].title === it.src) { matchedPg = batch[k]; break; }
+          }
+          if (!matchedPg) matchedPg = batch[0];
+
+          writeKbCandidate_(it, matchedPg);
+          existingQs.push(it.q);
+          writtenCount++;
+        }
       }
     }
 
@@ -113,13 +159,21 @@ function monthlyKbMaybe_() {
     }
   }
 
-  if (cursor >= allPages.length || callCount >= 6 || writtenCount >= 10) {
+  var isDone = cursor >= allPages.length || callCount >= 6 || writtenCount >= 10;
+  if (isDone) {
     props.setProperty('KB_MONTH_DONE', thisMonth);
     props.deleteProperty('KB_CURSOR');
     props.deleteProperty('KB_CALL_COUNT');
     props.deleteProperty('KB_WRITTEN_COUNT');
     try { kbPushReview_(); } catch (pe) { console.log('kbPushReview_ 失敗：' + pe); }
   }
+  return {
+    sourcePages: allPages.length,
+    cursor: cursor,
+    callCount: callCount,
+    writtenCount: writtenCount,
+    done: isDone
+  };
 }
 
 function extractPageTitle_(pg) {

@@ -81,6 +81,29 @@ function handle_(ev) {
     if (!count) return reply_(ev.replyToken, [{ type: 'text', text: '目前沒有「AI待審」的候選題目。' }]);
     return reply_(ev.replyToken, [{ type: 'text', text: '已推送 ' + count + ' 題「AI待審」問答至管理員 LINE。' }]);
   }
+  if (q === '補資料') {
+    if (!isAdmin_(ev.source.userId)) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
+    reply_(ev.replyToken, [{ type: 'text', text: '開始補資料，約需 1～5 分鐘' }]);
+    var res = kbRunNow_();
+    var srcTxt = [];
+    if (res && res.sourceDetails) {
+      for (var k in res.sourceDetails) {
+        srcTxt.push(k + ' ' + res.sourceDetails[k] + ' 頁');
+      }
+    }
+    var srcStr = srcTxt.length ? '（' + srcTxt.join('、') + '）' : '';
+    var geminiErrStr = (res && res.geminiErrors && res.geminiErrors.length) ? '，代碼：' + res.geminiErrors.join(',') : '';
+    var stopStr = (res && res.stoppedEarly) ? ('是（' + res.stoppedEarly + '）') : '否';
+    var msg = '補資料執行統計：\n' +
+      '• 掃描來源：共 ' + (res && res.sourcePages || 0) + ' 頁' + srcStr + '\n' +
+      '• Gemini 呼叫：' + (res && res.callCount || 0) + ' 次（成功 ' + (res && res.geminiSuccess || 0) + '、失敗 ' + (res && res.geminiFail || 0) + geminiErrStr + '）\n' +
+      '• 候選題目：Gemini 回傳 ' + (res && res.candidateCount || 0) + ' 題\n' +
+      '• 重複略過：既有重複略過 ' + (res && res.dupCount || 0) + ' 題\n' +
+      '• 實際寫入：新增 ' + (res && res.writtenCount || 0) + ' 題待審問答\n' +
+      '• 提早停止：' + stopStr +
+      (res && res.error ? '\n• 備註：' + res.error : '');
+    return pushMsgs_(ev.source.userId, [{ type: 'text', text: msg }]);
+  }
   var sbMatch = /^試Supabase\s+(.+)$/.exec(q);
   if (sbMatch) {
     if (!isAdmin_(ev.source.userId) && admins_().length) return reply_(ev.replyToken, [{ type: 'text', text: t_('admin_only') }]);
