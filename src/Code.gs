@@ -3,7 +3,7 @@
 // 功能：打任何字＝在公司知識庫（Notion 問卷資料庫）找關鍵字，回字卡。不用 AI。
 // 每小時 syncIndex 把 Notion 複製成一張 Google Sheet 索引，搜尋只讀這張表（回覆快、不即時叫 Notion）。
 // 指令碼屬性：LINE_TOKEN（必填）、NOTION_KEY（必填）、NOTION_DB（可不填，預設問卷資料庫）、INDEX_SHEET（setup 自動建）、GEMINI_KEY（選填，自動補中日翻譯）
-var SERVER_VER = 'v0.5.0';
+var SERVER_VER = 'v0.5.1';
 var DEFAULT_DB = '429b79df8eac8166a6f5c0fc4910d680';
 var KB_SOURCES = ['33e24562-e1da-45e9-a1d4-c99c3431f70a', '82fd0283-0bfa-4f34-ab82-e2c5056b6e51'];
 var LANG_ = 'ja';
@@ -34,6 +34,7 @@ function handle_(ev) {
   if (ev.type === 'follow') return reply_(ev.replyToken, [{ type: 'text', text: t_('welcome') }, overviewMsg_()]);
   if (ev.type === 'postback') {
     var data = ev.postback.data || '';
+    if (typeof handleQuizPostback_ === 'function' && handleQuizPostback_(ev)) return;
     var m = /^full=(\d+)(?:&q=(.*))?$/.exec(data);
     if (m) return reply_(ev.replyToken, [fullText_(Number(m[1]), m[2] ? decodeURIComponent(m[2]) : '')]);
     var cm = /^cat=([^&]+)(?:&p=(\d+))?$/.exec(data);
@@ -62,6 +63,7 @@ function handle_(ev) {
     return;
   }
   if (!q) return;
+  if (typeof handleQuizCmd_ === 'function' && handleQuizCmd_(ev, q)) return;
   if (adminCmd_(ev, q)) return;
   if (q === '日本語') { setLang_(ev.source.userId, 'ja'); LANG_ = 'ja'; return reply_(ev.replyToken, [{ type: 'text', text: '表示言語を日本語に切り替えました。' }]); }
   if (q === '中文') { setLang_(ev.source.userId, 'zh'); LANG_ = 'zh'; return reply_(ev.replyToken, [{ type: 'text', text: '已切換成繁體中文。' }]); }
@@ -1485,4 +1487,400 @@ function push_(to, text) {
     headers: { Authorization: 'Bearer ' + prop_('LINE_TOKEN') },
     payload: JSON.stringify({ to: to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] })
   });
+}
+
+/**
+ * RayZher 每日測驗模組（管材學習）
+ */
+
+function quizHash_(str) {
+  var h = 0;
+  for (var i = 0; i < str.length; i++) {
+    h = ((h << 5) - h) + str.charCodeAt(i);
+    h |= 0;
+  }
+  return 'q_' + Math.abs(h);
+}
+
+function getQuizBank_() {
+  var all = typeof rows_ === 'function' ? rows_() : [];
+  var bank = [];
+  for (var i = 0; i < all.length; i++) {
+    var r = all[i];
+    var cat = (r['分類'] || r.cat || r.category || '').toString().trim();
+    if (cat === '管材學習') {
+      var q = (r['題目'] || r.question || r.title || '').toString().trim();
+      var a = (r['標準答案'] || r.answer || '').toString().trim();
+      if (q && a) {
+        bank.push({ id: quizHash_(q), q: q, a: a });
+      }
+    }
+  }
+  return bank;
+}
+
+function findQuizById_(qid) {
+  var bank = getQuizBank_();
+  for (var i = 0; i < bank.length; i++) {
+    if (bank[i].id === qid) return bank[i];
+  }
+  return null;
+}
+
+function getQuizLogSheet_() {
+  var ss = null;
+  var prop = PropertiesService.getScriptProperties();
+  var sheetId = prop.getProperty('INDEX_SHEET');
+  if (sheetId) {
+    try { ss = SpreadsheetApp.openById(sheetId); } catch (e) {}
+  }
+  if (!ss) {
+    try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) {}
+  }
+  if (!ss) return null;
+  var sheet = ss.getSheetByName('quiz_log');
+  if (!sheet) {
+    sheet = ss.insertSheet('quiz_log');
+    sheet.appendRow(['日期', 'userId', '題目', '結果']);
+  }
+  return sheet;
+}
+
+function logQuizResult_(userId, question, result) {
+  var sheet = getQuizLogSheet_();
+  if (sheet) {
+    var nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+    sheet.appendRow([nowStr, userId, question, result]);
+  }
+}
+
+function pickNextQuiz_(userId) {
+  var bank = getQuizBank_();
+  if (!bank.length) return null;
+
+  var sheet = getQuizLogSheet_();
+  var userLogs = [];
+  if (sheet && sheet.getLastRow() > 1) {
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+    for (var i = 0; i < data.length; i++) {
+      if (String(data[i][1]) === String(userId)) {
+        userLogs.push({
+          q: String(data[i][2]),
+          res: String(data[i][3])
+        });
+      }
+    }
+  }
+
+  var answeredTitles = {};
+  for (var j = userLogs.length - 1; j >= 0; j--) {
+    var t = userLogs[j].q;
+    answeredTitles[t] = true;
+    if (Object.keys(answeredTitles).length >= bank.length) {
+      answeredTitles = {};
+      break;
+    }
+  }
+
+  var candidates = bank.filter(function (item) { return !answeredTitles[item.q]; });
+  if (!candidates.length) candidates = bank.slice();
+
+  var unfamiliarCount = {};
+  for (var k = 0; k < userLogs.length; k++) {
+    if (userLogs[k].res === '不熟') {
+      unfamiliarCount[userLogs[k].q] = (unfamiliarCount[userLogs[k].q] || 0) + 1;
+    }
+  }
+
+  var weighted = [];
+  for (var c = 0; c < candidates.length; c++) {
+    var item = candidates[c];
+    var weight = 1 + (unfamiliarCount[item.q] || 0) * 2;
+    for (var w = 0; w < weight; w++) {
+      weighted.push(item);
+    }
+  }
+
+  var idx = Math.floor(Math.random() * weighted.length);
+  return weighted[idx];
+}
+
+function makeQuizQuestionMsg_(quiz) {
+  return {
+    type: 'flex',
+    altText: '【RayZher 每日測驗】' + quiz.q,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#1E3A8A',
+        contents: [
+          { type: 'text', text: '📝 RayZher 管材學習測驗', color: '#FFFFFF', weight: 'bold', size: 'sm' }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'md',
+        contents: [
+          { type: 'text', text: quiz.q, wrap: true, size: 'md', weight: 'bold', color: '#111827' },
+          { type: 'text', text: '依單價表整理，未經現場確認', size: 'xxs', color: '#9CA3AF', margin: 'lg' }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#2563EB',
+            action: {
+              type: 'postback',
+              label: '看答案',
+              data: 'quiz_act=ans&qid=' + quiz.id
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+function makeQuizAnswerMsg_(quiz) {
+  return {
+    type: 'flex',
+    altText: '【測驗答案】' + quiz.q,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#065F46',
+        contents: [
+          { type: 'text', text: '💡 標準答案', color: '#FFFFFF', weight: 'bold', size: 'sm' }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'md',
+        contents: [
+          { type: 'text', text: '題目：' + quiz.q, wrap: true, size: 'xs', color: '#4B5563' },
+          { type: 'separator' },
+          { type: 'text', text: quiz.a, wrap: true, size: 'md', weight: 'bold', color: '#111827' },
+          { type: 'text', text: '依單價表整理，未經現場確認', size: 'xxs', color: '#9CA3AF', margin: 'lg' }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'horizontal',
+        spacing: 'md',
+        contents: [
+          {
+            type: 'button',
+            style: 'secondary',
+            action: {
+              type: 'postback',
+              label: '記得',
+              data: 'quiz_act=fb&res=記得&qid=' + quiz.id
+            }
+          },
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#DC2626',
+            action: {
+              type: 'postback',
+              label: '不熟',
+              data: 'quiz_act=fb&res=不熟&qid=' + quiz.id
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+function getQuizSubscribers_() {
+  var prop = PropertiesService.getScriptProperties();
+  var raw = prop.getProperty('QUIZ_SUBSCRIBERS') || '[]';
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return [];
+  }
+}
+
+function addQuizSubscriber_(userId) {
+  if (!userId) return false;
+  var list = getQuizSubscribers_();
+  if (list.indexOf(userId) === -1) {
+    list.push(userId);
+    PropertiesService.getScriptProperties().setProperty('QUIZ_SUBSCRIBERS', JSON.stringify(list));
+  }
+  return true;
+}
+
+function removeQuizSubscriber_(userId) {
+  if (!userId) return false;
+  var list = getQuizSubscribers_();
+  var idx = list.indexOf(userId);
+  if (idx !== -1) {
+    list.splice(idx, 1);
+    PropertiesService.getScriptProperties().setProperty('QUIZ_SUBSCRIBERS', JSON.stringify(list));
+  }
+  return true;
+}
+
+function canSendPush_() {
+  if (typeof canPush_ === 'function') {
+    try {
+      if (!canPush_()) return false;
+    } catch (e) {}
+  }
+  return true;
+}
+
+function recordSendPush_() {
+  if (typeof incPush_ === 'function') {
+    try { incPush_(); } catch (e) {}
+  } else if (typeof recordPush_ === 'function') {
+    try { recordPush_(); } catch (e) {}
+  }
+}
+
+function pushQuizMsg_(userId, msg) {
+  if (!canSendPush_()) {
+    console.log('推播已達上限，取消發送');
+    return false;
+  }
+  var payload = {
+    to: userId,
+    messages: Array.isArray(msg) ? msg : [msg]
+  };
+  var res = null;
+  if (typeof line_ === 'function') {
+    res = line_('message/push', payload);
+  } else {
+    var token = PropertiesService.getScriptProperties().getProperty('LINE_TOKEN');
+    res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
+      method: 'post',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token
+      },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+  }
+  recordSendPush_();
+  return res;
+}
+
+function dailyQuizPush() {
+  var now = new Date();
+  var dayOfWeek = parseInt(Utilities.formatDate(now, 'Asia/Tokyo', 'u'), 10);
+  if (dayOfWeek > 5) {
+    console.log('週末不推播每日測驗');
+    return;
+  }
+  var todayStr = Utilities.formatDate(now, 'Asia/Tokyo', 'yyyy-MM-dd');
+  var subscribers = getQuizSubscribers_();
+  if (!subscribers || !subscribers.length) {
+    console.log('無測驗訂閱者');
+    return;
+  }
+  var prop = PropertiesService.getScriptProperties();
+  for (var i = 0; i < subscribers.length; i++) {
+    var uid = subscribers[i];
+    var lastPushKey = 'QUIZ_LAST_PUSH_' + uid;
+    if (prop.getProperty(lastPushKey) === todayStr) {
+      continue;
+    }
+    var quiz = pickNextQuiz_(uid);
+    if (!quiz) {
+      console.log('題庫無內容或選題失敗');
+      break;
+    }
+    if (!canSendPush_()) {
+      console.log('推播已達上限，中斷推播');
+      break;
+    }
+    try {
+      var msg = makeQuizQuestionMsg_(quiz);
+      pushQuizMsg_(uid, msg);
+      prop.setProperty(lastPushKey, todayStr);
+    } catch (err) {
+      console.log('推播失敗 userId: ' + uid + ', ' + err);
+    }
+  }
+}
+
+function handleQuizCmd_(ev, q) {
+  var userId = ev.source && ev.source.userId;
+  if (q === '測驗開始') {
+    addQuizSubscriber_(userId);
+    reply_(ev.replyToken, [{
+      type: 'text',
+      text: '✅ 已成功訂閱 RayZher 每日測驗（' + SERVER_VER + '）！\n平日 08:30（日本時間）將為您推播一題管材學習測驗。\n隨時可輸入「測驗停止」取消，或輸入「測驗」立刻練習。'
+    }]);
+    return true;
+  }
+  if (q === '測驗停止') {
+    removeQuizSubscriber_(userId);
+    reply_(ev.replyToken, [{
+      type: 'text',
+      text: '已停止 RayZher 每日測驗訂閱。若想再次開始，隨時輸入「測驗開始」即可！'
+    }]);
+    return true;
+  }
+  if (q === '測驗') {
+    var bank = getQuizBank_();
+    if (!bank || !bank.length) {
+      reply_(ev.replyToken, [{ type: 'text', text: '題庫還沒有內容' }]);
+      return true;
+    }
+    var quiz = pickNextQuiz_(userId);
+    if (!quiz) {
+      reply_(ev.replyToken, [{ type: 'text', text: '題庫還沒有內容' }]);
+      return true;
+    }
+    reply_(ev.replyToken, [makeQuizQuestionMsg_(quiz)]);
+    return true;
+  }
+  return false;
+}
+
+function handleQuizPostback_(ev) {
+  var data = ev.postback && ev.postback.data || '';
+  if (data.indexOf('quiz_act=ans') === 0) {
+    var m = /qid=([^&]+)/.exec(data);
+    var qid = m ? m[1] : '';
+    var quiz = findQuizById_(qid);
+    if (!quiz) {
+      reply_(ev.replyToken, [{ type: 'text', text: '找不到此題目或題庫已更新。' }]);
+      return true;
+    }
+    reply_(ev.replyToken, [makeQuizAnswerMsg_(quiz)]);
+    return true;
+  }
+  if (data.indexOf('quiz_act=fb') === 0) {
+    var rm = /res=([^&]+)/.exec(data);
+    var qm = /qid=([^&]+)/.exec(data);
+    var res = rm ? decodeURIComponent(rm[1]) : '';
+    var qidFb = qm ? qm[1] : '';
+    var quizFb = findQuizById_(qidFb);
+    var qTitle = quizFb ? quizFb.q : qidFb;
+    logQuizResult_(ev.source && ev.source.userId, qTitle, res);
+    var fbText = res === '記得'
+      ? '✅ 已記錄（記得）！繼續保持～\n依單價表整理，未經現場確認'
+      : '📝 已記錄（不熟），之後會再加強出題複習！\n依單價表整理，未經現場確認';
+    reply_(ev.replyToken, [{ type: 'text', text: fbText }]);
+    return true;
+  }
+  return false;
 }
