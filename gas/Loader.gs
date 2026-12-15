@@ -13,6 +13,7 @@ function doGet() { return ContentService.createTextOutput('RayZher LINE Bot OK '
 function setup() { return app_().setup(); }           // 第一次執行：建索引表、排每小時同步
 function syncIndex() { return app_().syncIndex(); }   // 每小時自動執行
 function dailyQuizPush() { return app_().dailyQuizPush(); } // 每日測驗推播（平日 08:30 JST）
+function setupQuizTrigger() { return app_().setupQuizTrigger(); } // 建立每日測驗觸發
 function refreshCode() { CacheService.getScriptCache().remove('SRC'); APP_ = null; app_(); console.log('OK：已重新從 GitHub 讀取程式，版本 ' + APP_.ver); }
 
 // 不會被執行：讓 Google 一次給齊 GitHub 上程式要用的權限
@@ -22,7 +23,7 @@ function permissions_() {
 }
 
 function app_() {
-  if (!APP_) APP_ = new Function(src_() + '\n;return { doPost: doPost, setup: setup, syncIndex: syncIndex, dailyQuizPush: dailyQuizPush, ver: SERVER_VER };')();
+  if (!APP_) APP_ = new Function(src_() + '\n;return { doPost: doPost, setup: setup, syncIndex: syncIndex, dailyQuizPush: dailyQuizPush, setupQuizTrigger: setupQuizTrigger, ver: SERVER_VER };')();
   return APP_;
 }
 function src_() {

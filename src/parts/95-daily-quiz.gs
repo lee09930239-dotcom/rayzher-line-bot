@@ -1,5 +1,5 @@
 /**
- * RayZher 每日測驗模組（管材學習）
+ * RayZher 每日測驗模組（管材學習）v1.0.1
  */
 
 function quizHash_(str) {
@@ -11,18 +11,35 @@ function quizHash_(str) {
   return 'q_' + Math.abs(h);
 }
 
+function getQuizSpreadsheet_() {
+  var prop = PropertiesService.getScriptProperties();
+  var sheetId = prop.getProperty('QUIZ_SHEET');
+  if (!sheetId) return null;
+  try {
+    return SpreadsheetApp.openById(sheetId);
+  } catch (e) {
+    console.log('開啟 QUIZ_SHEET 失敗: ' + e);
+    return null;
+  }
+}
+
 function getQuizBank_() {
-  var all = typeof rows_ === 'function' ? rows_() : [];
+  var ss = getQuizSpreadsheet_();
+  if (!ss) return [];
+  var sheet = ss.getSheetByName('題庫') || ss.getSheets()[0];
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  var colCount = sheet.getLastColumn();
+  if (colCount < 2) return [];
+  var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, colCount).getValues();
   var bank = [];
-  for (var i = 0; i < all.length; i++) {
-    var r = all[i];
-    var cat = (r['分類'] || r.cat || r.category || '').toString().trim();
-    if (cat === '管材學習') {
-      var q = (r['題目'] || r.question || r.title || '').toString().trim();
-      var a = (r['標準答案'] || r.answer || '').toString().trim();
-      if (q && a) {
-        bank.push({ id: quizHash_(q), q: q, a: a });
-      }
+  for (var i = 0; i < data.length; i++) {
+    var r = data[i];
+    var cat = String(r[0] || '').trim();
+    var q = String(r[1] || '').trim();
+    var a = String(r[2] || '').trim();
+    var note = r.length > 3 ? String(r[3] || '').trim() : '';
+    if (q && a) {
+      bank.push({ id: quizHash_(q), cat: cat, q: q, a: a, note: note });
     }
   }
   return bank;
@@ -37,15 +54,7 @@ function findQuizById_(qid) {
 }
 
 function getQuizLogSheet_() {
-  var ss = null;
-  var prop = PropertiesService.getScriptProperties();
-  var sheetId = prop.getProperty('INDEX_SHEET');
-  if (sheetId) {
-    try { ss = SpreadsheetApp.openById(sheetId); } catch (e) {}
-  }
-  if (!ss) {
-    try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) {}
-  }
+  var ss = getQuizSpreadsheet_();
   if (!ss) return null;
   var sheet = ss.getSheetByName('quiz_log');
   if (!sheet) {
@@ -159,6 +168,16 @@ function makeQuizQuestionMsg_(quiz) {
 }
 
 function makeQuizAnswerMsg_(quiz) {
+  var bodyContents = [
+    { type: 'text', text: '題目：' + quiz.q, wrap: true, size: 'xs', color: '#4B5563' },
+    { type: 'separator' },
+    { type: 'text', text: quiz.a, wrap: true, size: 'md', weight: 'bold', color: '#111827' }
+  ];
+  if (quiz.note) {
+    bodyContents.push({ type: 'text', text: quiz.note, wrap: true, size: 'xs', color: '#6B7280' });
+  }
+  bodyContents.push({ type: 'text', text: '依單價表整理，未經現場確認', size: 'xxs', color: '#9CA3AF', margin: 'lg' });
+
   return {
     type: 'flex',
     altText: '【測驗答案】' + quiz.q,
@@ -177,12 +196,7 @@ function makeQuizAnswerMsg_(quiz) {
         type: 'box',
         layout: 'vertical',
         spacing: 'md',
-        contents: [
-          { type: 'text', text: '題目：' + quiz.q, wrap: true, size: 'xs', color: '#4B5563' },
-          { type: 'separator' },
-          { type: 'text', text: quiz.a, wrap: true, size: 'md', weight: 'bold', color: '#111827' },
-          { type: 'text', text: '依單價表整理，未經現場確認', size: 'xxs', color: '#9CA3AF', margin: 'lg' }
-        ]
+        contents: bodyContents
       },
       footer: {
         type: 'box',
@@ -245,21 +259,25 @@ function removeQuizSubscriber_(userId) {
   return true;
 }
 
+function getQuizPushKey_() {
+  return 'QUIZ_PUSH_' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMM');
+}
+
 function canSendPush_() {
-  if (typeof canPush_ === 'function') {
-    try {
-      if (!canPush_()) return false;
-    } catch (e) {}
+  var key = getQuizPushKey_();
+  var count = parseInt(PropertiesService.getScriptProperties().getProperty(key) || '0', 10);
+  if (count >= 60) {
+    console.log('本月測驗推播次數已達上限(' + count + ' >= 60)，停止推播');
+    return false;
   }
   return true;
 }
 
 function recordSendPush_() {
-  if (typeof incPush_ === 'function') {
-    try { incPush_(); } catch (e) {}
-  } else if (typeof recordPush_ === 'function') {
-    try { recordPush_(); } catch (e) {}
-  }
+  var key = getQuizPushKey_();
+  var prop = PropertiesService.getScriptProperties();
+  var count = parseInt(prop.getProperty(key) || '0', 10);
+  prop.setProperty(key, String(count + 1));
 }
 
 function pushQuizMsg_(userId, msg) {
@@ -392,4 +410,21 @@ function handleQuizPostback_(ev) {
     return true;
   }
   return false;
+}
+
+function setupQuizTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'dailyQuizPush') {
+      console.log('dailyQuizPush 觸發程序已存在，略過建立');
+      return;
+    }
+  }
+  ScriptApp.newTrigger('dailyQuizPush')
+    .timeBased()
+    .everyDays(1)
+    .atHour(8)
+    .inTimezone('Asia/Tokyo')
+    .create();
+  console.log('已建立 dailyQuizPush 每日 08:30 JST 觸發程序');
 }
