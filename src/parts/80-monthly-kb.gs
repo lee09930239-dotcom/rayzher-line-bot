@@ -1,17 +1,30 @@
 /* ---------- 每月自動擷取 QA 候選 ---------- */
-function monthlyKbMaybe_() {
+function kbRunNow_() {
+  var p = PropertiesService.getScriptProperties();
+  ['KB_MONTH_DONE', 'KB_CURSOR', 'KB_CALL_COUNT', 'KB_WRITTEN_COUNT'].forEach(function (k) { p.deleteProperty(k); });
+  return monthlyKbMaybe_(true);
+}
+
+function monthlyKbMaybe_(force) {
+  var stats = { sourcePages: 0, sourceDetails: {}, callCount: 0, geminiSuccess: 0, geminiFail: 0, geminiErrors: [], candidateCount: 0, dupCount: 0, writtenCount: 0, stoppedEarly: '' };
+  try { kbMonthlyCore_(force, stats); } catch (e) { stats.stoppedEarly = '例外：' + e;
+  }
+  return stats;
+}
+
+function kbMonthlyCore_(force, stats) {
   var props = PropertiesService.getScriptProperties();
   var now = new Date();
   var thisMonth = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM');
-  if (props.getProperty('KB_MONTH_DONE') === thisMonth) return;
+  if (!force && props.getProperty('KB_MONTH_DONE') === thisMonth) return;
 
   var kbDay = Number(prop_('KB_DAY', '1')) || 1;
   var todayDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'd'));
-  if (todayDay < kbDay) return;
+  if (!force && todayDay < kbDay) return;
 
   var geminiKey = prop_('GEMINI_KEY');
   if (!geminiKey) {
-    console.log('未設定 GEMINI_KEY，略過每月 QA 候選擷取');
+    console.log('未設定 GEMINI_KEY，略過每月 QA 候選擷取'); stats.stoppedEarly = '未設定 GEMINI_KEY';
     return;
   }
 
@@ -21,12 +34,13 @@ function monthlyKbMaybe_() {
 
   var sinceIso = new Date(Date.now() - 31 * 86400000).toISOString();
   var allPages = [];
-  sourceIds.forEach(function (srcId) {
+  sourceIds.forEach(function (srcId, si) {
     try {
       var res = notion_('data_sources/' + srcId + '/query', {
         filter: { timestamp: 'last_edited_time', last_edited_time: { on_or_after: sinceIso } },
         page_size: 30
       }, 'post', '2025-09-03');
+      stats.sourceDetails[si === 0 ? '議事錄' : '工作進度'] = (res.results || []).length;
       (res.results || []).forEach(function (pg) {
         allPages.push({
           id: pg.id,
@@ -39,6 +53,7 @@ function monthlyKbMaybe_() {
     }
   });
 
+  stats.sourcePages = allPages.length;
   if (!allPages.length) {
     props.setProperty('KB_MONTH_DONE', thisMonth);
     props.deleteProperty('KB_CURSOR');
@@ -55,6 +70,7 @@ function monthlyKbMaybe_() {
 
   while (cursor < allPages.length && callCount < 6 && writtenCount < 10) {
     if (Date.now() - startTime > 240000) {
+      stats.stoppedEarly = '240 秒保護';
       props.setProperty('KB_CURSOR', String(cursor));
       props.setProperty('KB_CALL_COUNT', String(callCount));
       props.setProperty('KB_WRITTEN_COUNT', String(writtenCount));
@@ -78,13 +94,31 @@ function monthlyKbMaybe_() {
         '文件內容：\n' + batchTexts.join('\n\n---\n\n');
 
       try {
-        var items = callGemini_(prompt, geminiKey);
+        var items = null;
+        var gerr = null;
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            stats.callCount++;
+            items = callGemini_(prompt, geminiKey);
+            stats.geminiSuccess++;
+            gerr = null;
+            break;
+          } catch (e1) {
+            gerr = e1;
+            stats.geminiFail++;
+            stats.geminiErrors.push(String(e1).slice(0, 60));
+            if (attempt === 0 && Date.now() - startTime < 200000) { Utilities.sleep(20000); continue; }
+            break;
+          }
+        }
+        if (gerr) throw gerr;
         callCount++;
         if (Array.isArray(items)) {
+          stats.candidateCount += items.length;
           for (var i = 0; i < items.length && writtenCount < 10; i++) {
             var it = items[i];
             if (!it || !it.q || !it.a) continue;
-            if (isKbDup_(it.q, existingQs)) continue;
+            if (isKbDup_(it.q, existingQs)) { stats.dupCount++; continue; }
 
             var matchedPg = null;
             for (var k = 0; k < batch.length; k++) {
@@ -93,6 +127,7 @@ function monthlyKbMaybe_() {
             if (!matchedPg) matchedPg = batch[0];
 
             writeKbCandidate_(it, matchedPg);
+            stats.writtenCount++;
             existingQs.push(it.q);
             writtenCount++;
           }
@@ -113,6 +148,8 @@ function monthlyKbMaybe_() {
     }
   }
 
+  if (cursor < allPages.length && callCount >= 6) stats.stoppedEarly = '達 6 次呼叫上限';
+  else if (cursor < allPages.length && writtenCount >= 10) stats.stoppedEarly = '達 10 題上限';
   if (cursor >= allPages.length || callCount >= 6 || writtenCount >= 10) {
     props.setProperty('KB_MONTH_DONE', thisMonth);
     props.deleteProperty('KB_CURSOR');
